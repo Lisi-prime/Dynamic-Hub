@@ -43,16 +43,16 @@ local Hub = {
         IsListeningMenuKey = false,
         ShootKey = Enum.KeyCode.Unknown,
         IsListeningShootKey = false,
-        SelectedTargetPlayer = nil,
         ColorModes = {},
         FeatureKeybinds = {},
         FeatureKeybindModes = {},
         IsListeningKeybind = nil,
         Toggles = {
             SilentAim = false,
+            SilentAimFOV = false,
+            ShowFOVCircle = false,
             AimWallbang = false,
             AimPrediction = false,
-            FlickShot = false,
             AutoShotMurderer = false,
             AutoGrabGun = false,
             KillAll = false,
@@ -124,13 +124,11 @@ local Hub = {
             AntiStuckLoading = false,
             UISounds = false,
             KeybindsHUD = false,
-            BorderLight = true,
             TabAnimations = true,
-            IntroShowName = true,
         },
         Values = {
             PredictionPercent = 50,
-            FlickMode = "Mouse",
+            SilentAimFOVRadius = 140,
             KillAllMode = "Classic",
             KillMode = "Classic",
             KillSheriffMode = "Classic",
@@ -151,21 +149,16 @@ local Hub = {
             KillSoundVolume = 100,
             KillEffectStyle = "Lightning",
             KillEffectColor = Color3.fromRGB(160, 60, 255),
-            ESPMaxDist = 1000,
-            ESPTextSize = 12,
             CrosshairSpinSpeed = 3,
             CrosshairSize = 12,
             CrosshairThickness = 2,
             CrosshairGap = 5,
             CrosshairColor = "Palette (Colors Tab)",
-            PreviewZoom = 7.2,
-            PreviewHeight = 0.1,
             PreviewRotateSpeed = 3,
             ValuesURL = "https://raw.githubusercontent.com/Lisi-prime/mm2_skin/main/values.json",
             UISoundChoice = "Bubble Pop",
             UISoundId = "6895079853",
             UISoundVolume = 100,
-            WindowEffect = "Snow + Grid",
             IntroStyle = "Classic",
             IntroSpeed = 100,
             ChinaHatColor = Color3.fromRGB(255, 255, 255),
@@ -177,11 +170,9 @@ local Hub = {
             ShaderPreset = "morning",
             SelfChamsStyle = "ForceField",
             SelfChamsColorMode = "Custom",
-            SelfChamsPreset = "Electric Purple",
             SelfChamsFillColor = Color3.fromRGB(160, 60, 255),
             WeaponChamsStyle = "ForceField",
             WeaponChamsColorMode = "Custom",
-            WeaponChamsPreset = "Neon Cyan",
             WeaponChamsFillColor = Color3.fromRGB(0, 235, 255),
         }
     },
@@ -239,16 +230,6 @@ local Hub = {
         ["Sparkle Bell"] = "9126073011",
         ["TF2 Ding"] = "1177785010",
     },
-    KillSoundFallbacks = {
-        ["Bubble Pop"] = { "6534947588", "6895079853" },
-        ["Pop"] = { "6895079853", "6534947588" },
-        ["Crystal Bell"] = { "8462659577", "7128958209", "8726881116" },
-        ["Bell Ding"] = { "7128958209", "8726881116" },
-        ["Sparkle"] = { "432908523", "1177785010", "4590657391" },
-        ["Sparkle Bell"] = { "432908523", "1177785010", "4590657391" },
-        ["Primordial"] = { "137171473068941", "6607204501" },
-        ["CS:GO Kill"] = { "4817809188", "160432334" },
-    },
     VerifiedKillSoundIds = {
         ["6607204501"] = true,
         ["6534948092"] = true,
@@ -279,13 +260,11 @@ local Hub = {
     Theme = {
         MainBg = Color3.fromRGB(15, 15, 18),
         TopBarBg = Color3.fromRGB(19, 19, 24),
-        SubHeaderBg = Color3.fromRGB(17, 17, 21),
         CardBg = Color3.fromRGB(24, 24, 30),
         CardHover = Color3.fromRGB(30, 30, 38),
         Border = Color3.fromRGB(36, 36, 46),
         Accent = Color3.fromRGB(255, 255, 255),
         AccentGlow = Color3.fromRGB(240, 240, 255),
-        AccentDark = Color3.fromRGB(38, 38, 48),
         TextPrimary = Color3.fromRGB(255, 255, 255),
         TextDim = Color3.fromRGB(160, 160, 175),
         TextMuted = Color3.fromRGB(105, 105, 118),
@@ -294,8 +273,6 @@ local Hub = {
         InnocentGray = Color3.fromRGB(195, 200, 215),
         InnocentGreen = Color3.fromRGB(195, 200, 215),
         HeroYellow = Color3.fromRGB(255, 215, 60),
-        ZombieGreen = Color3.fromRGB(40, 240, 90),
-        SurvivorBlue = Color3.fromRGB(45, 150, 255),
         GunDrop = Color3.fromRGB(255, 215, 60),
         RoleTextColor = Color3.fromRGB(255, 255, 255),
         NicknameColor = Color3.fromRGB(240, 240, 245),
@@ -316,15 +293,7 @@ local Hub = {
         OriginalSheriff = nil,
         PotatoBackup = {},
         PotatoLightingBackup = nil,
-        NavCapsule = nil,
-        TabIndicator = nil,
         ButtonsHolder = nil,
-        SidePanel = nil,
-        SidePanelOpen = false,
-        SideArrowBtn = nil,
-        SideArrowLabel = nil,
-        SideShadow = nil,
-        SideTooltip = nil,
         WindowSize = nil,
         Device = nil,
     },
@@ -347,7 +316,6 @@ local Hub = {
         Highlight = nil,
         Originals = {},
         LastStyle = nil,
-        ToolConn = nil,
     },
     SelfChamsColorPresets = {
         ["Electric Purple"] = Color3.fromRGB(160, 60, 255),
@@ -407,32 +375,14 @@ local Hub = {
     ChinaHat = {
         Radius = 1.55,
         Height = 0.82,
-        Drop = 0.02,
         Segments = 48,
         Tau = math.pi * 2,
-        Alpha = 0.72,
-        MaxRows = 220,
-        Eps = 0.75,
-        Rows = {},
-        Px = table.create(49),
-        Py = table.create(49),
         Cos = table.create(48),
         Sin = table.create(48),
-        Ord = table.create(49),
-        Stack = table.create(50),
-        Shown = {},
-        CPos = {},
-        CSize = {},
-        CCol = {},
         White = Color3.new(1, 1, 1),
         Black = Color3.new(0, 0, 0),
         Head = nil,
         Pos = nil,
-        CF = nil,
-        Fov = nil,
-        Vx = nil,
-        Vy = nil,
-        Col = nil
     },
     Aura = {
         Ids = {
@@ -1186,11 +1136,8 @@ local Hub = {
     ValuesSystem = {
         DatabaseURL = "https://raw.githubusercontent.com/Lisi-prime/mm2_skin/main/values.json",
         LastFetch = 0,
-        FetchInterval = 300,
         CachedValues = {},
         StructuredValues = {},
-        TradeOverlayGui = nil,
-        InventoryHeader = nil,
     },
     Combat = {
         AimHooked = false,
@@ -1210,8 +1157,7 @@ local Hub = {
         ActiveTab = "Emotes",
         SearchQuery = "",
         ListContainer = nil,
-        DatabaseURL = "https://raw.githubusercontent.com/Lisi-prime/mm2_skin/main/emotes.json",
-        LocalFileName = "emotes.json",
+        DatabaseURL = "https://raw.githubusercontent.com/Lisi-prime/Dynamic-Hub/refs/heads/main/emotes.json",
         Loaded = false,
         Packs = {
             ["Ninja"] = {
@@ -1500,7 +1446,6 @@ local Hub = {
         DownRefY = nil,
         LastTouch = 0,
         LastTP = 0,
-        CollectedCount = 0,
         CoinsDone = false,
         SawCoins = false,
         Connection = nil,
@@ -1661,86 +1606,6 @@ function Hub:IsPlayerInRound(player)
 
     return false
 end
-function Hub:IsBarnMap()
-    local map = self:GetActiveMap()
-    if map and map.Name and map.Name:lower():find("barn") then
-        return true
-    end
-    local ws = self.Services.Workspace
-    local directBarn = ws:FindFirstChild("Barn")
-    if directBarn and (directBarn:IsA("Model") or directBarn:IsA("Folder")) then
-        return true
-    end
-    for _, child in ipairs(ws:GetChildren()) do
-        if (child:IsA("Model") or child:IsA("Folder")) and child.Name:lower():find("barn") then
-            return true
-        end
-    end
-    return false
-end
-function Hub:IsZombie(player)
-    if not player then return false end
-    if not self:IsZombieMode() then
-        return false
-    end
-    local char = player.Character
-    local bp = player:FindFirstChildOfClass("Backpack")
-
-    if char and (char:GetAttribute("Zombie") == true or char:GetAttribute("Infected") == true or char:GetAttribute("Role") == "Zombie") then
-        return true
-    end
-    if player:GetAttribute("Zombie") == true or player:GetAttribute("Infected") == true or player:GetAttribute("Role") == "Zombie" then
-        return true
-    end
-    if char and (char:FindFirstChild("Zombie") or char:FindFirstChild("ZombieAnimation") or char:FindFirstChild("Infected")) then
-        return true
-    end
-
-    if player.Team then
-        local t = player.Team.Name:lower()
-        if t:find("zombie") or t:find("infect") or t:find("undead") then
-            return true
-        end
-        if t:find("survivor") or t:find("human") or t:find("innocent") then
-            return false
-        end
-    end
-
-    local data = self:GetPlayerDataMap()
-    local pd = data and data[player.Name]
-    if pd and type(pd) == "table" then
-        if pd.Zombified == true or pd.Infected == true or (pd.Role and tostring(pd.Role):lower():find("zombie")) then
-            return true
-        end
-        if pd.Survivor == true or (pd.Role and tostring(pd.Role):lower():find("survivor")) then
-            return false
-        end
-    end
-
-    local hasKnife = (char and (char:FindFirstChild("Knife") or (char:FindFirstChildWhichIsA("Tool") and char:FindFirstChildWhichIsA("Tool").Name:lower():find("knife"))))
-        or (bp and (bp:FindFirstChild("Knife") or (bp:FindFirstChildWhichIsA("Tool") and bp:FindFirstChildWhichIsA("Tool").Name:lower():find("knife"))))
-    if hasKnife then
-        return true
-    end
-
-    local hasGun = (char and (char:FindFirstChild("Gun") or (char:FindFirstChildWhichIsA("Tool") and char:FindFirstChildWhichIsA("Tool").Name:lower():find("gun"))))
-        or (bp and (bp:FindFirstChild("Gun") or (bp:FindFirstChildWhichIsA("Tool") and bp:FindFirstChildWhichIsA("Tool").Name:lower():find("gun"))))
-    if hasGun then
-        return false
-    end
-
-    if char then
-        local bc = char:FindFirstChildOfClass("BodyColors")
-        if bc then
-            local h = bc.HeadColor3
-            if h.G > (h.R + 0.15) and h.G > (h.B + 0.15) then
-                return true
-            end
-        end
-    end
-
-    return false
-end
 function Hub:GetPlayerRole(player)
     if not (player and self:IsPlayerInRound(player)) then
         return "None"
@@ -1764,13 +1629,6 @@ function Hub:_ComputePlayerRole(player)
     local bp = player:FindFirstChildOfClass("Backpack")
     local data = self:GetPlayerDataMap()
     local pd = data and data[player.Name]
-    if self:IsZombieMode() then
-        if self:IsZombie(player) then
-            return "Zombie"
-        else
-            return "Survivor"
-        end
-    end
     local hasKnife = false
     if char and (char:FindFirstChild("Knife") or (char:FindFirstChildWhichIsA("Tool") and char:FindFirstChildWhichIsA("Tool").Name:lower():find("knife"))) then
         hasKnife = true
@@ -1837,124 +1695,23 @@ function Hub:_ComputePlayerRole(player)
     return "Innocent"
 end
 function Hub:GetRoleColor(role)
-    if role == "Zombie" then return self.Theme.ZombieGreen or Color3.fromRGB(50, 225, 110)
-    elseif role == "Survivor" then return self.Theme.SurvivorBlue or Color3.fromRGB(50, 160, 255)
-    elseif role == "Murderer" then return self.Theme.MurderRed
+    if role == "Murderer" then return self.Theme.MurderRed
     elseif role == "Sheriff" then return self.Theme.SheriffBlue
     elseif role == "Hero" then return self.Theme.HeroYellow
     else return self.Theme.InnocentGray or Color3.fromRGB(195, 200, 215)
     end
 end
-function Hub:GetZombieTarget()
-    if not self:IsZombieMode() then
-        return nil
-    end
-    local lp = self.Services.Players.LocalPlayer
-    local myRoot = lp.Character and self:GetRoot(lp.Character)
-    local myPos = myRoot and myRoot.Position
-    local bestZombie = nil
-    local bestDist = math.huge
-    for _, p in ipairs(self.Services.Players:GetPlayers()) do
-        if p ~= lp and self:IsPlayerInRound(p) then
-            local r = self:GetPlayerRole(p)
-            if r == "Zombie" then
-                local char = p.Character
-                local hum = char and char:FindFirstChildOfClass("Humanoid")
-                local root = char and self:GetRoot(char)
-                if hum and hum.Health > 0 and root then
-                    local dist = myPos and (root.Position - myPos).Magnitude or 0
-                    if dist < bestDist then
-                        bestDist = dist
-                        bestZombie = p
-                    end
-                end
-            end
-        end
-    end
-    return bestZombie
-end
-function Hub:IsZombieMode()
-    if self:IsBarnMap() then
-        return true
-    end
-    if not self:IsRoundActive() then
-        return false
-    end
-    if self:IsBarnMap() then
-        return true
-    end
-    local data = self:GetPlayerDataMap()
-    if data then
-        for _, pd in pairs(data) do
-            if type(pd) == "table" then
-                if pd.Zombified == true or pd.Infected == true then
-                    return true
-                end
-                if pd.Role then
-                    local r = tostring(pd.Role):lower()
-                    if r:find("zombie") or r:find("survivor") or r:find("infect") then
-                        return true
-                    end
-                end
-            end
-        end
-    end
-    for _, p in ipairs(self.Services.Players:GetPlayers()) do
-        if p.Team then
-            local t = p.Team.Name:lower()
-            if t:find("zombie") or t:find("infect") or t:find("survivor") then
-                return true
-            end
-        end
-    end
-    for _, p in ipairs(self.Services.Players:GetPlayers()) do
-        if p:GetAttribute("Zombie") == true or p:GetAttribute("Infected") == true then
-            return true
-        end
-        local c = p.Character
-        if c and (c:GetAttribute("Zombie") == true or c:GetAttribute("Infected") == true or c:FindFirstChild("Zombie") or c:FindFirstChild("ZombieAnimation")) then
-            return true
-        end
-    end
-    local knifeCount = 0
-    for _, p in ipairs(self.Services.Players:GetPlayers()) do
-        if self:IsPlayerInRound(p) then
-            local c = p.Character
-            local bp = p:FindFirstChildOfClass("Backpack")
-            if (c and c:FindFirstChild("Knife")) or (bp and bp:FindFirstChild("Knife")) then
-                knifeCount = knifeCount + 1
-                if knifeCount > 1 then
-                    return true
-                end
-            end
-        end
-    end
-    return false
-end
 function Hub:GetMurderer()
-    local isZ = self:IsBarnMap() or self:IsZombieMode()
-    if isZ then
-        local zombie = self:GetZombieTarget()
-        if zombie then
-            return zombie
-        end
-    end
     for _, p in ipairs(self.Services.Players:GetPlayers()) do
         if p ~= self.Services.Players.LocalPlayer and self:IsPlayerInRound(p) then
             local r = self:GetPlayerRole(p)
-            if r == "Murderer" or (isZ and r == "Zombie") then
+            if r == "Murderer" then
                 local c = p.Character
                 local hum = c and c:FindFirstChildOfClass("Humanoid")
                 if hum and hum.Health > 0 then
                     return p
                 end
             end
-        end
-    end
-    if self:IsBarnMap() and self:IsZombieMode() then
-        local zombie = self:GetZombieTarget()
-        if zombie then
-            return zombie
         end
     end
     for _, p in ipairs(self.Services.Players:GetPlayers()) do
@@ -1991,9 +1748,30 @@ function Hub:GetSheriff()
     end
     return nil
 end
-function Hub:GetShootRemote()
+function Hub:GetShootRemote(forceScan)
     local lp = self.Services.Players.LocalPlayer
-    local containers = { lp.Character, lp:FindFirstChildOfClass("Backpack") }
+    if not lp then return nil, nil end
+    local char = lp.Character
+    local bp = lp:FindFirstChildOfClass("Backpack")
+
+    local cachedRem = self.Combat.CachedShootRemote
+    local cachedTool = self.Combat.CachedShootTool
+    if cachedRem and cachedTool and cachedRem.Parent == cachedTool then
+        local toolParent = cachedTool.Parent
+        if (char and toolParent == char) or (bp and toolParent == bp) then
+            return cachedRem, cachedTool
+        end
+    end
+
+    local now = os.clock()
+    if not forceScan and self.Combat.LastShootRemoteScan and (now - self.Combat.LastShootRemoteScan) < 0.2 then
+        return nil, nil
+    end
+    self.Combat.LastShootRemoteScan = now
+    self.Combat.CachedShootRemote = nil
+    self.Combat.CachedShootTool = nil
+
+    local containers = { char, bp }
     for _, container in ipairs(containers) do
         if container then
             for _, item in ipairs(container:GetChildren()) do
@@ -2001,6 +1779,8 @@ function Hub:GetShootRemote()
                     for _, rName in ipairs({ "Shoot", "ShootEvent", "ShootGun", "Fire" }) do
                         local rem = item:FindFirstChild(rName)
                         if rem and (rem:IsA("RemoteEvent") or rem:IsA("RemoteFunction")) then
+                            self.Combat.CachedShootRemote = rem
+                            self.Combat.CachedShootTool = item
                             return rem, item
                         end
                     end
@@ -2121,19 +1901,57 @@ function Hub:GetPredictedAimPos(targetPart, forcePrediction)
     local predScale = math.clamp((self.Config.Values.PredictionPercent or 65) / 100, 0.1, 1.8)
     local lead = (ping * 0.65 + 0.015) * predScale
 
-    local predY = 0
-    if vel.Y > 1.5 then
-        predY = vel.Y * lead - (0.5 * 196.2 * (lead ^ 2))
-    elseif vel.Y < -1.5 then
-        predY = math.clamp(vel.Y * lead, -4.0, 0)
-    end
-
     local horizVel = Vector3.new(vel.X, 0, vel.Z)
     if horizVel.Magnitude > 36 then
         horizVel = horizVel.Unit * 36
     end
 
+    -- Strafe smoothing (EMA + sharp reversal dampening)
+    local now = os.clock()
+    self.Combat.VelCache = self.Combat.VelCache or {}
+    local cacheKey = char or targetPart
+    local prev = self.Combat.VelCache[cacheKey]
+    if prev and (now - prev.t) < 0.25 then
+        local prevH = prev.vel
+        if prevH.Magnitude > 3 and horizVel.Magnitude > 3 and prevH.Unit:Dot(horizVel.Unit) < 0.25 then
+            lead = lead * 0.55
+        end
+        horizVel = prevH:Lerp(horizVel, 0.55)
+    end
+    self.Combat.VelCache[cacheKey] = { vel = horizVel, t = now }
+
+    local predY = 0
+    if vel.Y > 1.5 then
+        predY = vel.Y * lead - (0.5 * 196.2 * (lead ^ 2))
+    elseif vel.Y < -1.5 then
+        predY = math.clamp(vel.Y * lead - (0.5 * 196.2 * (lead ^ 2)), -6.0, 0)
+    end
+
     local delta = baseOffset + (horizVel * lead) + Vector3.new(0, predY, 0)
+
+    -- Wall-Clamp: prevent predicted point from clipping inside/behind a wall
+    if delta.Magnitude > 0.15 then
+        local rayParams = self.CombatRayParams
+        if not rayParams then
+            rayParams = RaycastParams.new()
+            rayParams.FilterType = Enum.RaycastFilterType.Exclude
+            rayParams.IgnoreWater = true
+            rayParams.RespectCanCollide = true
+            self.CombatRayParams = rayParams
+        end
+        local excl = {}
+        for _, p in ipairs(self.Services.Players:GetPlayers()) do
+            if p.Character then table.insert(excl, p.Character) end
+        end
+        if char then table.insert(excl, char) end
+        rayParams.FilterDescendantsInstances = excl
+        local hit = workspace:Raycast(targetPart.Position, delta, rayParams)
+        if hit and hit.Instance and hit.Instance.CanCollide and hit.Instance.Transparency < 0.95 then
+            local safeDist = math.max(0, (hit.Position - targetPart.Position).Magnitude - 0.35)
+            delta = delta.Unit * safeDist
+        end
+    end
+
     return targetPart.Position + delta, delta
 end
 
@@ -2174,7 +1992,27 @@ function Hub:CalculateWallbangRay(targetPos, targetChar, shooterPos, predOffset)
         return false
     end
 
+    local overlapParams = self.CombatOverlapParams
+    if not overlapParams then
+        overlapParams = OverlapParams.new()
+        overlapParams.FilterType = Enum.RaycastFilterType.Exclude
+        overlapParams.RespectCanCollide = true
+        self.CombatOverlapParams = overlapParams
+    end
+    overlapParams.FilterDescendantsInstances = excludeList
+
     local function isSolid(pos)
+        if workspace.GetPartBoundsInRadius then
+            local ok, parts = pcall(workspace.GetPartBoundsInRadius, workspace, pos, 0.35, overlapParams)
+            if ok and type(parts) == "table" then
+                for _, part in ipairs(parts) do
+                    if part and part.CanCollide and part.Transparency < 0.9 then
+                        return true
+                    end
+                end
+                return false
+            end
+        end
         local r = workspace:Raycast(pos + Vector3.new(0, 0.4, 0), Vector3.new(0, -0.8, 0), rayParams)
         if r and r.Instance and r.Instance.CanCollide and r.Instance.Transparency < 0.9 then
             if (r.Position - pos).Magnitude < 0.2 then
@@ -2216,6 +2054,12 @@ function Hub:CalculateWallbangRay(targetPos, targetChar, shooterPos, predOffset)
         rightVec = rightVec.Magnitude < 0.05 and Vector3.new(1, 0, 0) or rightVec.Unit
 
         local testOffsets = {
+            backDir * 1.8,
+            backDir * 2.2,
+            Vector3.new(0, 2.0, 0),
+            rightVec * 2.0,
+            -rightVec * 2.0,
+            -backDir * 2.0,
             backDir * 3.0,
             backDir * 4.2,
             backDir * 2.6 + Vector3.new(0, 1.5, 0),
@@ -2244,31 +2088,6 @@ function Hub:CalculateWallbangRay(targetPos, targetChar, shooterPos, predOffset)
     local fromPos = targetPos + backFallback * 3.2
     local endPos = targetPos - backFallback * 1.5
     return CFrame.lookAt(fromPos, targetPos), CFrame.new(endPos), fromPos, targetPos
-end
-function Hub:PerformFlick(targetWorldPos)
-    local mode = self.Config.Values.FlickMode or "Mouse"
-    local cam = self.Services.Workspace.CurrentCamera
-    if not cam then return end
-    if mode == "Mouse" then
-        local screenPos, onScreen = cam:WorldToViewportPoint(targetWorldPos)
-        if onScreen then
-            local mouse = self.Services.Players.LocalPlayer:GetMouse()
-            local curX, curY = mouse.X, mouse.Y
-            local dx = math.floor(screenPos.X - curX)
-            local dy = math.floor(screenPos.Y - curY)
-            if mousemoverel then
-                mousemoverel(dx, dy)
-            elseif mousemoveabs then
-                mousemoveabs(screenPos.X, screenPos.Y)
-            elseif self.Services.VirtualInputManager then
-                pcall(function()
-                    self.Services.VirtualInputManager:SendMouseMoveEvent(screenPos.X, screenPos.Y, game)
-                end)
-            end
-        end
-    else
-        cam.CFrame = CFrame.lookAt(cam.CFrame.Position, targetWorldPos)
-    end
 end
 function Hub:CreateBulletBeam(fromPos, toPos)
     if not self.Config.Toggles.BulletTracers then return end
@@ -2368,14 +2187,6 @@ function Hub:ResolveKillSoundId(presetName)
     end
 
     local candidates = { primary }
-    local fallbacks = self.KillSoundFallbacks and self.KillSoundFallbacks[name]
-    if type(fallbacks) == "table" then
-        for _, fid in ipairs(fallbacks) do
-            if fid and fid ~= "" and fid ~= primary then
-                table.insert(candidates, fid)
-            end
-        end
-    end
 
     local cp = (self.Services and self.Services.ContentProvider) or game:GetService("ContentProvider")
     local ss = (self.Services and self.Services.SoundService) or game:GetService("SoundService")
@@ -2452,9 +2263,6 @@ function Hub:PlayKillSound(customChoice)
         local soundId = self:ResolveKillSoundId(choice)
         self:PlaySoundById(soundId, vol, "Hub_KillSound")
     end)
-end
-function Hub:PlayClickSound(customId)
-    return self:PlayUISound(customId)
 end
 
 function Hub:ShootGun(forcedTargetPos, isDirectMurdererTarget, forceWallbang, forcePrediction, allowNoEquip, forcedPredOffset)
@@ -2561,6 +2369,97 @@ function Hub:ShootMurderer(forceWallbang, forcePrediction, allowNoEquip)
     end
     return false
 end
+function Hub:IsInSilentAimFOV(worldPos)
+    if not self.Config.Toggles.SilentAimFOV then
+        return true
+    end
+    local cam = workspace.CurrentCamera
+    if not cam then return true end
+    local screenPos, onScreen = cam:WorldToViewportPoint(worldPos)
+    if not onScreen or screenPos.Z <= 0 then
+        return false
+    end
+    local uis = self.Services.UserInputService
+    local center
+    if uis and uis.MouseBehavior == Enum.MouseBehavior.LockCenter then
+        center = Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5)
+    elseif uis and uis.GetMouseLocation then
+        center = uis:GetMouseLocation()
+    else
+        center = Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5)
+    end
+    local radius = self.Config.Values.SilentAimFOVRadius or 140
+    return (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude <= radius
+end
+
+function Hub:UpdateFOVCircle()
+    local shouldShow = self.Config.Toggles.SilentAim
+        and self.Config.Toggles.SilentAimFOV
+        and self.Config.Toggles.ShowFOVCircle
+
+    local circle = self.Combat.FOVCircleFrame
+    if not shouldShow then
+        if circle and circle.Visible then
+            circle.Visible = false
+        end
+        return
+    end
+
+    if not (circle and circle.Parent) then
+        local parentTarget = self:GetSafeParent()
+        local gui = parentTarget:FindFirstChild("DynamicHub_FOVGui")
+        if not gui then
+            gui = Instance.new("ScreenGui")
+            gui.Name = "DynamicHub_FOVGui"
+            gui.IgnoreGuiInset = true
+            gui.ResetOnSpawn = false
+            gui.DisplayOrder = 50
+            gui.Parent = parentTarget
+        end
+        circle = gui:FindFirstChild("FOVCircle")
+        if not circle then
+            circle = Instance.new("Frame")
+            circle.Name = "FOVCircle"
+            circle.AnchorPoint = Vector2.new(0.5, 0.5)
+            circle.BackgroundTransparency = 1
+            circle.BorderSizePixel = 0
+            circle.Parent = gui
+            local corner = Instance.new("UICorner")
+            corner.CornerRadius = UDim.new(1, 0)
+            corner.Parent = circle
+            local stroke = Instance.new("UIStroke")
+            stroke.Name = "FOVStroke"
+            stroke.Thickness = 1.5
+            stroke.Transparency = 0.25
+            stroke.Color = self.Theme.Accent or Color3.fromRGB(255, 255, 255)
+            stroke.Parent = circle
+        end
+        self.Combat.FOVCircleFrame = circle
+    end
+
+    local cam = workspace.CurrentCamera
+    local uis = self.Services.UserInputService
+    local center
+    if uis and uis.MouseBehavior == Enum.MouseBehavior.LockCenter and cam then
+        center = Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5)
+    elseif uis and uis.GetMouseLocation then
+        center = uis:GetMouseLocation()
+    elseif cam then
+        center = Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5)
+    else
+        return
+    end
+
+    local radius = self.Config.Values.SilentAimFOVRadius or 140
+    circle.Size = UDim2.fromOffset(radius * 2, radius * 2)
+    circle.Position = UDim2.fromOffset(center.X, center.Y)
+    local stroke = circle:FindFirstChild("FOVStroke")
+    if stroke then
+        stroke.Color = self.Theme.Accent or Color3.fromRGB(255, 255, 255)
+    end
+    circle.Visible = true
+end
+
 function Hub:HookSilentAim()
     if self.Combat.AimHooked then return end
     self.Combat.AimHooked = true
@@ -2571,10 +2470,6 @@ function Hub:HookSilentAim()
         end
         if not (Hub.Config.Toggles.SilentAim or Hub.Config.Toggles.AimWallbang) then
             return true
-        end
-
-        if (os.clock() - Hub.Combat.LastShot) < 0.22 then
-            return false
         end
 
         local lp = Hub.Services.Players.LocalPlayer
@@ -2597,7 +2492,7 @@ function Hub:HookSilentAim()
                 local mHum = tChar:FindFirstChildOfClass("Humanoid")
                 if mRoot and mHum and mHum.Health > 0 then
                     local aimPart = Hub:GetAimTargetPart(tChar)
-                    if aimPart then
+                    if aimPart and Hub:IsInSilentAimFOV(aimPart.Position) then
                         targetPos, predOffset = Hub:GetPredictedAimPos(aimPart)
                     end
                 end
@@ -3030,7 +2925,7 @@ function Hub:GrabDroppedGun()
     if not (char and root and hum and hum.Health > 0) then return end
 
     local myRole = self:GetPlayerRole(lp)
-    if myRole == "Murderer" or myRole == "Zombie" then return end
+    if myRole == "Murderer" then return end
 
     local bp = lp:FindFirstChildOfClass("Backpack")
     if char:FindFirstChild("Knife") or (bp and bp:FindFirstChild("Knife")) then return end
@@ -3049,39 +2944,14 @@ function Hub:GrabDroppedGun()
             if not (touchPart and touchPart:IsA("BasePart")) then return end
 
             if firetouchinterest then
-
                 firetouchinterest(root, touchPart, 0)
                 task.wait()
                 firetouchinterest(root, touchPart, 1)
-
-                for _, partName in ipairs({ "RightHand", "Right Arm", "LeftHand", "Left Arm" }) do
-                    local limb = char:FindFirstChild(partName)
-                    if limb and limb:IsA("BasePart") then
-                        firetouchinterest(limb, touchPart, 0)
-                        task.wait()
-                        firetouchinterest(limb, touchPart, 1)
-                    end
-                end
             end
         end)
-        task.wait(0.2)
+        task.wait(0.05)
         self.State.GrabbingGun = false
     end)
-end
-
-function Hub:FixToolGrip()
-    self:StopAnimation()
-    local lp = self.Services.Players.LocalPlayer
-    local char = lp.Character
-    if not char then return end
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    local bp = lp:FindFirstChildOfClass("Backpack")
-    local tool = char:FindFirstChildOfClass("Tool")
-    if tool and hum and bp then
-        tool.Parent = bp
-        task.wait(0.08)
-        hum:EquipTool(tool)
-    end
 end
 function Hub:ClearGunESP()
     if self.ESP.GunHighlight then
@@ -3189,13 +3059,14 @@ function Hub:RenderESP()
     local cam = self.Services.Workspace.CurrentCamera
     local roundActive = self:IsRoundActive()
     if hasAnyPlayerESP then
-        self.ESP.HasActivePlayerVisuals = true
         if not roundActive then
             if self.ESP.HasActivePlayerVisuals then
                 self:ClearAllESP()
+                self.ESP.HasActivePlayerVisuals = false
             end
             return
         end
+        self.ESP.HasActivePlayerVisuals = true
         for _, p in ipairs(self.Services.Players:GetPlayers()) do
             local isSelf = (p == lp)
             if isSelf and not self.Config.Toggles.LocalESP then
@@ -3801,7 +3672,11 @@ function Hub:SyncAspectRatio()
             end
             local cam = self.Services.Workspace.CurrentCamera
             if cam and math.abs(st.CurrentScale - 1.0) > 0.001 then
-                cam.CFrame = cam.CFrame * CFrame.new(0, 0, 0, 1, 0, 0, 0, st.CurrentScale, 0, 0, 0, 1)
+                if st.CurrentScale > 1.0 then
+                    cam.CFrame = cam.CFrame * CFrame.new(0, 0, 0, 1 / st.CurrentScale, 0, 0, 0, 1, 0, 0, 0, 1)
+                else
+                    cam.CFrame = cam.CFrame * CFrame.new(0, 0, 0, 1, 0, 0, 0, st.CurrentScale, 0, 0, 0, 1)
+                end
             elseif (not isEnabled) and math.abs(st.CurrentScale - 1.0) <= 0.001 then
                 st.Bound = false
                 pcall(function() rs:UnbindFromRenderStep("DynamicHub_AspectRatio") end)
@@ -4170,7 +4045,7 @@ function Hub:BindKillTracker()
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         local creatorTag = hum and hum:FindFirstChild("creator")
         local isCreator = (creatorTag and creatorTag.Value == lp)
-        local isMurdererKiller = (myRole == "Murderer" or myRole == "Zombie" or self:FindKnife() ~= nil)
+        local isMurdererKiller = (myRole == "Murderer" or self:FindKnife() ~= nil)
         local isSheriffShot = (victimRole == "Murderer") and (recentShot or self:FindGun() ~= nil)
         local inRound = self:IsRoundActive()
         if isCreator or (inRound and (isMurdererKiller or isSheriffShot or recentKnife)) or (recentShot and victimRole == "Murderer") then
@@ -4364,19 +4239,6 @@ function Hub:ApplyXRay(enabled)
                 end
             end
         end)
-    end
-end
-function Hub:UpdateXRayTransparency()
-    if not self.Config.Toggles.XRay then return end
-    local targetTrans = math.clamp((self.Config.Values.XRayTransparency or 65) / 100, 0, 1)
-    if self.World.OriginalTransparency then
-        for part, _ in pairs(self.World.OriginalTransparency) do
-            if part and part.Parent and typeof(part) == "Instance" and part:IsA("BasePart") then
-                pcall(function()
-                    part.Transparency = targetTrans
-                end)
-            end
-        end
     end
 end
 function Hub:DisableXRay()
@@ -4848,7 +4710,7 @@ function Hub:GetMurdererHRP()
     if type(data) == "table" then
         local lp = self.Services.Players.LocalPlayer
         for name, info in pairs(data) do
-            if type(info) == "table" and (info.Role == "Murderer" or info.Role == "Zombie") and not info.Dead and name ~= lp.Name then
+            if type(info) == "table" and info.Role == "Murderer" and not info.Dead and name ~= lp.Name then
                 local pl = self.Services.Players:FindFirstChild(name)
                 local char = pl and pl.Character
                 local root = char and self:GetRoot(char)
@@ -5099,7 +4961,6 @@ function Hub:StartAutoFarmLoop()
                                 hum:EquipTool(gun)
                                 task.wait(0.25)
                             end
-                            local isZombie = self:IsZombieMode()
                             local shootStart = os.clock()
                             while self:IsRoundActive() and self.AutoFarm.CoinsDone and self.Config.Toggles.AutoFarm do
                                 local curChar = lp.Character
@@ -5116,10 +4977,7 @@ function Hub:StartAutoFarmLoop()
                                 end
                                 local target = self:GetMurderer()
                                 if not target then
-                                    if not isZombie then
-                                        break
-                                    end
-                                    task.wait(0.5)
+                                    break
                                 else
                                     local tHum = target.Character and target.Character:FindFirstChildOfClass("Humanoid")
                                     if tHum and tHum.Health > 0 then
@@ -5129,7 +4987,7 @@ function Hub:StartAutoFarmLoop()
                                         task.wait(0.3)
                                     end
                                 end
-                                if not isZombie and (os.clock() - shootStart >= 16) then
+                                if (os.clock() - shootStart >= 16) then
                                     break
                                 end
                             end
@@ -5291,13 +5149,6 @@ function Hub:FormatNumber(num)
         end
     end
     return sign .. formatted
-end
-function Hub:CountTable(tbl)
-    local c = 0
-    if type(tbl) == "table" then
-        for _ in pairs(tbl) do c = c + 1 end
-    end
-    return c
 end
 function Hub:DecodeSkinEnum(raw)
     local group, item = string.match(raw, "^Enum%.([%w_]+)%.([%w_]+)$")
@@ -7466,30 +7317,6 @@ function Hub:LoadSkinDatabase()
         end
     end
 
-    local paths = { "Dynamic_Hub_MM2/skins.json", "skins.json" }
-    for _, p in ipairs(paths) do
-        local ok, data = pcall(function()
-            if readfile and (not isfile or isfile(p)) then
-                return readfile(p)
-            end
-            return nil
-        end)
-        if ok and type(data) == "string" and #data > 1000 then
-            local okParse, decoded = pcall(self.Services.HttpService.JSONDecode, self.Services.HttpService, data)
-            if okParse and type(decoded) == "table" and (decoded.entries or next(decoded)) then
-                local entries = decoded.entries or decoded
-                local diskCount = 0
-                for _ in pairs(entries) do diskCount = diskCount + 1 end
-                if diskCount > loadedCount then
-                    local count = self:ProcessSkinDatabase(decoded)
-                    if count and count > 0 then
-                        loadedCount = count
-                    end
-                end
-            end
-        end
-    end
-
     if loadedCount > 0 then
         self:Notify("Skins Loaded", "Loaded " .. tostring(loadedCount) .. " skins successfully.", 3)
         return true
@@ -7969,7 +7796,6 @@ function Hub:CheckAutoPrestige()
             local presRemote = inv and inv:FindFirstChild("Prestige")
             if presRemote and presRemote:IsA("RemoteEvent") then
                 presRemote:FireServer()
-                print("[Dynamic Hub] Auto Prestige: FireServer sent!")
             end
         end)
         pcall(function()
@@ -7981,13 +7807,6 @@ function Hub:CheckAutoPrestige()
             end
         end)
     end
-end
-function Hub:TeleportToNewServer()
-    local ts = self.Services.TeleportService or game:GetService("TeleportService")
-    local placeId = game.PlaceId
-    pcall(function()
-        ts:Teleport(placeId)
-    end)
 end
 function Hub:RejoinServer()
     local ts = self.Services.TeleportService or game:GetService("TeleportService")
@@ -8207,7 +8026,7 @@ function Hub:SaveConfig(name)
     end
     if type(self.Theme) == "table" then
         cfgData.Theme = {}
-        for _, k in ipairs({ "Accent", "MurderRed", "SheriffBlue", "HeroYellow", "InnocentGray", "ZombieGreen", "SurvivorBlue", "GunDrop", "BulletTracers", "Crosshair", "Watermark", "RoleTextColor", "NicknameColor", "DistanceColor", "BoxColor", "TracerColor", "SkeletonColor" }) do
+        for _, k in ipairs({ "Accent", "MurderRed", "SheriffBlue", "HeroYellow", "InnocentGray", "GunDrop", "BulletTracers", "Crosshair", "Watermark", "RoleTextColor", "NicknameColor", "DistanceColor", "BoxColor", "TracerColor", "SkeletonColor" }) do
             local c = self.Theme[k]
             if c and typeof(c) == "Color3" then
                 cfgData.Theme[k] = { math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5) }
@@ -8437,12 +8256,7 @@ function Hub:CheckAutoload()
         local autoName, isEnabled = self:GetAutoload()
         if isEnabled and autoName and autoName ~= "" then
             task.wait(0.6)
-            local ok, msg = self:LoadConfig(autoName)
-            if ok then
-                print("[Dynamic Hub] Autoloaded config: " .. tostring(autoName))
-            else
-                warn("[Dynamic Hub] Failed to autoload config: " .. tostring(msg))
-            end
+            self:LoadConfig(autoName)
         end
     end)
 end
@@ -8666,13 +8480,14 @@ function Hub:StartMainLoops()
     self:SyncAspectRatio()
     self:BindKillTracker()
     self.Services.RunService.RenderStepped:Connect(function(dt)
-        pcall(function() self:RenderESP() end)
-        pcall(function() self:UpdateTargetESPDiamond(dt) end)
+        pcall(self.RenderESP, self)
+        pcall(self.UpdateTargetESPDiamond, self, dt)
+        pcall(self.UpdateFOVCircle, self)
         if self.Config.Toggles.ChinaHat then
-            pcall(function() self:UpdateChinaHatFrame() end)
+            pcall(self.UpdateChinaHatFrame, self)
         end
         if self.Config.Toggles.SelfChams and (self.Config.Values.SelfChamsColorMode == "RGB Rainbow" or self.Config.Values.SelfChamsColorMode == "Pulse" or self.Config.Values.SelfChamsStyle == "Rainbow") then
-            pcall(function() self:UpdateSelfChams() end)
+            pcall(self.UpdateSelfChams, self)
         end
         if self.Config.Toggles.WeaponChams then
             local lp = self.Services.Players.LocalPlayer
@@ -8681,7 +8496,7 @@ function Hub:StartMainLoops()
             local customMesh = tool and tool:FindFirstChild("CustomSkinMesh")
             local isAnimColor = (self.Config.Values.WeaponChamsColorMode == "RGB Rainbow" or self.Config.Values.WeaponChamsColorMode == "Pulse" or self.Config.Values.WeaponChamsStyle == "Rainbow")
             if isAnimColor or self.WeaponChamsState.LastTool ~= tool or self.WeaponChamsState.LastCustomMesh ~= customMesh then
-                pcall(function() self:UpdateWeaponChams() end)
+                pcall(self.UpdateWeaponChams, self)
             end
         end
     end)
@@ -8721,7 +8536,7 @@ function Hub:StartMainLoops()
             if self.Config.Toggles.AutoShotMurderer and self:IsRoundActive() and (os.clock() - self.Combat.LastShot > 1.2) then
                 local lp = self.Services.Players.LocalPlayer
                 local myRole = self:GetPlayerRole(lp)
-                if myRole ~= "Murderer" and myRole ~= "Zombie" then
+                if myRole ~= "Murderer" then
                     local char = lp and lp.Character
                     local hum = char and char:FindFirstChildOfClass("Humanoid")
                     local remote, gunTool = self:GetShootRemote()
@@ -8732,15 +8547,39 @@ function Hub:StartMainLoops()
                             local mRoot = self:GetRoot(target.Character)
                             local myRoot = self:GetRoot(char)
                             if mRoot and myRoot and mHum and mHum.Health > 0 then
-                                if gunTool.Parent ~= char then
-                                    hum:EquipTool(gunTool)
-                                    local t0 = os.clock()
-                                    while gunTool.Parent ~= char and (os.clock() - t0) < 0.25 do
-                                        task.wait(0.03)
+                                local canShoot = true
+                                if not self.Config.Toggles.AimWallbang then
+                                    local aimPart = self:GetAimTargetPart(target.Character)
+                                    local aimPos = aimPart and self:GetPredictedAimPos(aimPart, self.Config.Toggles.AimPrediction) or mRoot.Position
+                                    local fromPos = myRoot.Position + Vector3.new(0, 1.5, 0)
+                                    local delta = aimPos - fromPos
+                                    if delta.Magnitude > 0.2 then
+                                        local rp = self.CombatRayParams
+                                        if not rp then
+                                            rp = RaycastParams.new()
+                                            rp.FilterType = Enum.RaycastFilterType.Exclude
+                                            rp.IgnoreWater = true
+                                            rp.RespectCanCollide = true
+                                            self.CombatRayParams = rp
+                                        end
+                                        rp.FilterDescendantsInstances = { char, target.Character }
+                                        local hit = workspace:Raycast(fromPos, delta, rp)
+                                        if hit and hit.Instance and hit.Instance.Transparency < 1 and hit.Instance.CanCollide then
+                                            canShoot = false
+                                        end
                                     end
                                 end
-                                if gunTool.Parent == char then
-                                    self:ShootMurderer(self.Config.Toggles.AimWallbang, self.Config.Toggles.AimPrediction, false)
+                                if canShoot then
+                                    if gunTool.Parent ~= char then
+                                        hum:EquipTool(gunTool)
+                                        local t0 = os.clock()
+                                        while gunTool.Parent ~= char and (os.clock() - t0) < 0.25 do
+                                            task.wait(0.03)
+                                        end
+                                    end
+                                    if gunTool.Parent == char then
+                                        self:ShootMurderer(self.Config.Toggles.AimWallbang, self.Config.Toggles.AimPrediction, false)
+                                    end
                                 end
                             end
                         end
@@ -8804,11 +8643,11 @@ function Hub:StartMainLoops()
             if self.Config.Toggles.AutoGrabGun then
                 local lp = self.Services.Players.LocalPlayer
                 local myRole = self:GetPlayerRole(lp)
-                if myRole ~= "Murderer" and myRole ~= "Zombie" then
+                if myRole ~= "Murderer" then
                     self:GrabDroppedGun()
                 end
             end
-            task.wait(self.Config.Toggles.AutoGrabGun and 0.25 or 1.0)
+            task.wait(self.Config.Toggles.AutoGrabGun and 0.05 or 1.0)
         end
     end)
     self.Services.RunService.Heartbeat:Connect(function()
@@ -8907,8 +8746,8 @@ function Hub:StartMainLoops()
     self.Services.Players.PlayerAdded:Connect(hookPlayerAntiFling)
 
     task.spawn(function()
-        while true do
-            task.wait(1.0)
+        while self.State.Gui and self.State.Gui.Parent do
+            task.wait(3.0)
             local isAntiFling = (self.Config.Toggles.AntiSystem and self.Config.Toggles.AntiFling) or self.Config.Toggles.AntiFling
             local isWalkFling = self.Config.Toggles.WalkFling
             local lp = self.Services.Players.LocalPlayer
@@ -8918,43 +8757,6 @@ function Hub:StartMainLoops()
                         disablePlayerCollisions(p.Character)
                     end
                 end
-            end
-        end
-    end)
-    self.Services.RunService.Heartbeat:Connect(function()
-        if not (self.Config.Toggles.AntiFling or self.AutoFarm.IsActive or self.Config.Toggles.WalkFling) then return end
-        local lp = self.Services.Players.LocalPlayer
-        local char = lp and lp.Character
-        local root = char and self:GetRoot(char)
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        if not (root and hum and hum.Health > 0) then return end
-        if not self.AutoFarm.IsActive and not self.Config.Toggles.WalkFling then
-            if root.AssemblyAngularVelocity.Magnitude > 25 then
-                root.AssemblyAngularVelocity = Vector3.zero
-            end
-            local vel = root.AssemblyLinearVelocity
-            local horizSpeed = Vector2.new(vel.X, vel.Z).Magnitude
-            if horizSpeed > 85 then
-                root.AssemblyLinearVelocity = Vector3.new(0, math.clamp(vel.Y, -80, 50), 0)
-            end
-            if math.abs(vel.Y) > 90 then
-                root.AssemblyLinearVelocity = Vector3.new(vel.X, math.clamp(vel.Y, -80, 50), vel.Z)
-            end
-            if hum.PlatformStand and (not self.Config.Toggles.NoClip) then
-                hum.PlatformStand = false
-            end
-            if hum.Sit and not hum.SeatPart then
-                hum.Sit = false
-                hum:ChangeState(Enum.HumanoidStateType.Running)
-            end
-        end
-        if self.Config.Toggles.AntiFling and (not self.Config.Toggles.WalkFling) and root then
-            if root.AssemblyAngularVelocity.Magnitude > 15 then
-                root.AssemblyAngularVelocity = Vector3.zero
-            end
-            local vel = root.AssemblyLinearVelocity
-            if vel.Magnitude > 75 then
-                root.AssemblyLinearVelocity = Vector3.zero
             end
         end
     end)
@@ -9499,51 +9301,6 @@ function Hub:FixStuckLoadingScreen(force)
     return fixedAny
 end
 
-function Hub:IsExternalEmotePlaying(hum)
-    if self.Animations.EmoteTrack and self.Animations.EmoteTrack.IsPlaying then
-        return true
-    end
-    local char = hum and hum.Parent
-    local animate = char and char:FindFirstChild("Animate")
-    if animate and getsenv then
-        local ok, aEnv = pcall(getsenv, animate)
-        if ok and aEnv and (aEnv.pose == "Emote" or aEnv.currentAnim == "emote") then
-            return true
-        end
-    end
-    local animator = hum and hum:FindFirstChildOfClass("Animator")
-    if not animator then return false end
-    local pack = self.Animations.CurrentPack and self.Animations.Packs and self.Animations.Packs[self.Animations.CurrentPack]
-    for _, t in ipairs(animator:GetPlayingAnimationTracks()) do
-        if t.IsPlaying and t ~= self.Animations.PackIdleTrack then
-            local name = tostring(t.Name or ""):lower()
-            local animId = t.Animation and tostring(t.Animation.AnimationId or "") or ""
-            local isTool = name:find("tool") or name:find("hold") or name:find("equip") or name:find("shoot") or name:find("fire") or name:find("recoil") or name:find("reload") or name:find("customhold") or name:find("slash") or name:find("stab") or name:find("throw")
-            local isMove = name == "idle" or name == "walk" or name == "run" or name == "jump" or name == "fall" or name == "climb" or name == "swim" or name == "swimidle" or name == "walkanim" or name == "runanim" or name == "jumpanim" or name == "fallanim"
-            if pack and animId ~= "" then
-                for _, k in ipairs({ "Idle1", "Idle2", "Walk", "Run", "Jump", "Fall", "Climb", "Swim" }) do
-                    if pack[k] and animId:find(tostring(pack[k]), 1, true) then
-                        isMove = true
-                        break
-                    end
-                end
-            end
-            if self.Animations.OriginalAnims and self.Animations.OriginalAnims.Entries and animId ~= "" then
-                for _, entry in ipairs(self.Animations.OriginalAnims.Entries) do
-                    if entry.Id ~= "" and animId == entry.Id then
-                        isMove = true
-                        break
-                    end
-                end
-            end
-            if not isTool and not isMove then
-                return true
-            end
-        end
-    end
-    return false
-end
-
 function Hub:ResetAnimationPack()
     self.Animations.CurrentPack = nil
     self.Animations._WasExternalEmote = nil
@@ -9753,33 +9510,67 @@ function Hub:LoadFavorites()
 end
 
 function Hub:FetchAnimations()
-    local jsonStr = nil
-
-    pcall(function()
-        local isf = isfile or (getfenv and getfenv().isfile)
-        local rdf = readfile or (getfenv and getfenv().readfile)
-        local path = self.Animations.LocalFileName or "emotes.json"
-        if isf and rdf and isf(path) then
-            jsonStr = rdf(path)
+    if self.Animations.Loaded then
+        return true
+    end
+    if self.Animations.IsFetching then
+        while self.Animations.IsFetching do
+            task.wait(0.1)
         end
-    end)
+        return self.Animations.Loaded == true
+    end
+    self.Animations.IsFetching = true
 
-    if not jsonStr and self.Animations.DatabaseURL and self.Animations.DatabaseURL ~= "" then
+    local jsonStr = nil
+    local cacheFile = "mm2_emotes_cache.json"
+
+    if self.Animations.DatabaseURL and self.Animations.DatabaseURL ~= "" then
+        local cacheBustUrl = self.Animations.DatabaseURL .. "?t=" .. tostring(os.time())
+        if game.HttpGet then
+            local ok, res = pcall(function()
+                return game:HttpGet(cacheBustUrl)
+            end)
+            if ok and type(res) == "string" and #res > 50 then
+                jsonStr = res
+            end
+        end
+        if not jsonStr then
+            local genv = (getgenv and getgenv()) or {}
+            local fenv = (getfenv and getfenv()) or {}
+            local req = (syn and syn.request) or (http and http.request) or http_request or request
+                or genv.request or genv.http_request or (genv.syn and genv.syn.request) or (genv.http and genv.http.request)
+                or fenv.request or fenv.http_request or (fenv.syn and fenv.syn.request) or (fenv.http and fenv.http.request)
+            if req then
+                local ok, resp = pcall(req, { Url = cacheBustUrl, Method = "GET" })
+                if ok and type(resp) == "table" and type(resp.Body) == "string" and #resp.Body > 50 then
+                    jsonStr = resp.Body
+                end
+            end
+        end
+    end
+
+    if jsonStr and type(jsonStr) == "string" and #jsonStr > 50 then
         pcall(function()
-            local cacheBustUrl = self.Animations.DatabaseURL .. "?t=" .. tostring(os.time())
-            if game.HttpGet then
-                jsonStr = game:HttpGet(cacheBustUrl)
-            else
-                local env = (getfenv and getfenv()) or {}
-                local req = env.request or env.http_request or (env.syn and env.syn.request) or (env.http and env.http.request)
-                if req then
-                    local resp = req({ Url = cacheBustUrl, Method = "GET" })
-                    jsonStr = resp and resp.Body
+            local wf = writefile or (syn and syn.writefile)
+            if wf then
+                wf(cacheFile, jsonStr)
+            end
+        end)
+    else
+        pcall(function()
+            local isf = isfile or (syn and syn.isfile)
+            local rf = readfile or (syn and syn.readfile)
+            if isf and rf then
+                if isf(cacheFile) then
+                    jsonStr = rf(cacheFile)
+                elseif isf("emotes.json") then
+                    jsonStr = rf("emotes.json")
                 end
             end
         end)
     end
 
+    local loadedSuccess = false
     if jsonStr and type(jsonStr) == "string" and #jsonStr > 50 then
         local okParse, decoded = pcall(self.Services.HttpService.JSONDecode, self.Services.HttpService, jsonStr)
         if okParse and type(decoded) == "table" and #decoded > 0 then
@@ -9804,15 +9595,18 @@ function Hub:FetchAnimations()
                 end
             end
             self.Animations.Loaded = true
+            loadedSuccess = true
             if added > 0 and self.Animations.ListContainer then
-                self:RenderAnimationList()
+                self:RenderAnimationList(true)
             end
-            return true
         end
     end
 
-    self.Animations.Loaded = true
-    return true
+    self.Animations.IsFetching = false
+    if self.Animations.LoadingOverlay and self.Animations.LoadingOverlay.Parent then
+        self.Animations.LoadingOverlay.Visible = false
+    end
+    return loadedSuccess
 end
 
 function Hub:PlayCatalogAnimation(assetId, category, animObj)
@@ -9921,69 +9715,6 @@ end
 function Hub:Notify(title, text, duration)
 
     return
-end
-
-function Hub:Unload()
-    self.State.IsOpen = false
-    pcall(function() self.Services.RunService:UnbindFromRenderStep("DynamicHub_AspectRatio") end)
-    if self.AspectRatioState then
-        self.AspectRatioState.Bound = false
-        self.AspectRatioState.CurrentScale = 1.0
-    end
-    self:StopAutoFarmTween()
-    if self.State.Connections then
-        for _, c in ipairs(self.State.Connections) do
-            pcall(function() c:Disconnect() end)
-        end
-        self.State.Connections = {}
-    end
-    if self.Crosshair.Connection then
-        pcall(function() self.Crosshair.Connection:Disconnect() end)
-        self.Crosshair.Connection = nil
-    end
-    if self.Crosshair.Gui then
-        pcall(function() self.Crosshair.Gui:Destroy() end)
-        self.Crosshair.Gui = nil
-    end
-    local lp = self.Services.Players.LocalPlayer
-    local mm2Crosshair = lp and lp:FindFirstChild("PlayerGui")
-        and lp.PlayerGui:FindFirstChild("GameTopbar")
-        and lp.PlayerGui.GameTopbar:FindFirstChild("Crosshair")
-    if mm2Crosshair and self.Crosshair.OriginalTransparency then
-        mm2Crosshair.ImageTransparency = self.Crosshair.OriginalTransparency
-    end
-    pcall(function() self:StopAnimation() end)
-    pcall(function() self:ClearAllESP() end)
-    pcall(function() self:DisableXRay() end)
-    if self.State.WatermarkTimer then
-        pcall(function() self.State.WatermarkTimer:Disconnect() end)
-        self.State.WatermarkTimer = nil
-    end
-    if self.CloseKeybindPopup then
-        pcall(function() self:CloseKeybindPopup() end)
-    end
-    if self.State.Watermark then
-        pcall(function() self.State.Watermark:Destroy() end)
-        self.State.Watermark = nil
-    end
-    if self.State.KeybindsHUD then
-        pcall(function() self.State.KeybindsHUD:Destroy() end)
-        self.State.KeybindsHUD = nil
-    end
-    pcall(function() self:ClearChinaHat() end)
-    pcall(function() self:ClearSelfChams() end)
-    pcall(function() self:ClearVisualAura() end)
-    pcall(function() self:RestoreSkybox() end)
-    pcall(function() self:DisableShader() end)
-    if self.State.LandingCircleConn then
-        pcall(function() self.State.LandingCircleConn:Disconnect() end)
-        self.State.LandingCircleConn = nil
-    end
-        if self.ApplyWeather then pcall(function() self:ApplyWeather("None") end) end
-    if self.State.Gui then
-        pcall(function() self.State.Gui:Destroy() end)
-        self.State.Gui = nil
-    end
 end
 
 _G.DynamicHub = Hub
@@ -10323,9 +10054,6 @@ function Hub:ClonePreviewRig(pp, rigName)
     clone.Parent = pp.World
     pp.Model = clone
     pp.ZoomOffset = 0
-    if pp == self.Preview then
-        self:TogglePreviewAura(true)
-    end
     self:ApplyCosmeticsToPreviewRig(clone, pp)
     self:UpdateViewportCamera(pp)
     if pp == self.Preview then
@@ -10451,10 +10179,6 @@ function Hub:SetupPreview(container)
 end
 function Hub:CloneLocalPlayerModel()
     self:ClonePreviewRig(self.Preview, "PreviewRig")
-end
-function Hub:SyncPreviewRig()
-    self:SyncPreviewRigState(self.Preview)
-    self:UpdatePreviewSkeleton()
 end
 
 function Hub:UpdatePreviewSkeleton()
@@ -10745,43 +10469,15 @@ function Hub:GetFramingForModel(model, camera, viewport)
     return clampedDist, centerY
 end
 
-function Hub:GetPreviewFraming()
-    return self:GetFramingForModel(self.Preview.Model, self.Preview.Camera, self.Preview.Viewport)
-end
-function Hub:UpdatePreviewCamera()
-    self:UpdateViewportCamera(self.Preview)
-end
 function Hub:TogglePreviewAura(state)
-    self.Config.Toggles.PreviewAura = state
-    if not self.Preview.Model then return end
-    local root = self:GetRoot(self.Preview.Model) or self.Preview.Model:FindFirstChildWhichIsA("BasePart")
-    if not root then return end
-    if state then
-        if not self.Preview.AuraEmitter then
-            local p = Instance.new("ParticleEmitter")
-            p.Name = "PreviewAuraEmitter"
-            p.Texture = "rbxassetid://243098098"
-            p.Rate = 24
-            p.Lifetime = NumberRange.new(0.8, 1.4)
-            p.Speed = NumberRange.new(1.5, 3)
-            p.Size = NumberSequence.new({
-                NumberSequenceKeypoint.new(0, 0.4),
-                NumberSequenceKeypoint.new(1, 1.2),
-            })
-            p.Transparency = NumberSequence.new({
-                NumberSequenceKeypoint.new(0, 0.2),
-                NumberSequenceKeypoint.new(1, 1),
-            })
-            p.Color = ColorSequence.new(Color3.fromRGB(255, 255, 255))
-            p.LightEmission = 0.8
-            p.Parent = root
-            self.Preview.AuraEmitter = p
-        end
-    else
-        if self.Preview.AuraEmitter then
-            pcall(function() self.Preview.AuraEmitter:Destroy() end)
-            self.Preview.AuraEmitter = nil
-        end
+    self.Config.Toggles.PreviewAura = false
+    if self.Preview and self.Preview.AuraEmitter then
+        pcall(function() self.Preview.AuraEmitter:Destroy() end)
+        self.Preview.AuraEmitter = nil
+    end
+    if self.Preview and self.Preview.Model then
+        local existing = self.Preview.Model:FindFirstChild("PreviewAura")
+        if existing then pcall(function() existing:Destroy() end) end
     end
 end
 function Hub:UpdatePreviewLocalESP()
@@ -11334,10 +11030,6 @@ function Hub:SetupPlayerPreview(container)
     })
 end
 
-function Hub:UpdatePlayerPreviewCamera()
-    self:UpdateViewportCamera(self.PlayerPreview)
-end
-
 function Hub:SyncPreviewCosmetics(rig, pp)
     if not (rig and rig.Parent) then return end
 
@@ -11411,10 +11103,6 @@ function Hub:SyncPreviewCosmetics(rig, pp)
             end
         end
     end
-end
-
-function Hub:SyncPlayerPreviewRig()
-    self:SyncPreviewRigState(self.PlayerPreview)
 end
 
 function Hub:ClonePlayerPreviewModel()
@@ -11574,6 +11262,11 @@ function Hub:ApplyCosmeticsToPreviewRig(rig, pp)
             local isLegPart = (p.Name == "RightUpperLeg" or p.Name == "RightLowerLeg" or p.Name == "RightFoot")
             local isHeadPart = (p.Name == "Head")
 
+            if p:GetAttribute("OrigColor") == nil then
+                p:SetAttribute("OrigColor", p.Color)
+                p:SetAttribute("OrigMaterial", p.Material.Name)
+            end
+
             if isSelfChams then
                 if chamsStyle == "ForceField" then
                     p.Material = Enum.Material.ForceField
@@ -11593,7 +11286,13 @@ function Hub:ApplyCosmeticsToPreviewRig(rig, pp)
                     end
                 end
             else
-                p.Material = Enum.Material.SmoothPlastic
+                local origColor = p:GetAttribute("OrigColor")
+                if typeof(origColor) == "Color3" then
+                    p.Color = origColor
+                end
+                local origMatName = p:GetAttribute("OrigMaterial")
+                local origMat = origMatName and Enum.Material[origMatName]
+                p.Material = origMat or Enum.Material.SmoothPlastic
                 if (isLegPart and isKorblox) or (isHeadPart and isHeadless) then
                     p.Transparency = 1
                 else
@@ -12756,262 +12455,6 @@ function Hub:BindLandingCircles()
     end)
     table.insert(self.State.Connections, self.State.LandingCircleConn)
 end
-function Hub:SetupSidePanel(screen, main)
-    local sidePanel = Instance.new("Frame")
-    sidePanel.Name = "SidePreviewPanel"
-    sidePanel.AnchorPoint = Vector2.new(0, 0.5)
-    sidePanel.Size = UDim2.new(0, 240, 0, 360)
-    sidePanel.BackgroundColor3 = self.Theme.MainBg
-    sidePanel.BorderSizePixel = 0
-    sidePanel.Visible = false
-    sidePanel.ZIndex = 8
-    sidePanel.Parent = screen
-    self:Corner(sidePanel, 16)
-    self:Stroke(sidePanel, self.Theme.Border, 1)
-    self.State.SidePanel = sidePanel
-    self.State.SidePanelOpen = false
-    local sideShadow = Instance.new("ImageLabel")
-    sideShadow.Name = "SideDropShadow"
-    sideShadow.AnchorPoint = Vector2.new(0.5, 0.5)
-    sideShadow.Position = UDim2.new(0.5, 0, 0.5, 0)
-    sideShadow.Size = UDim2.new(1, 40, 1, 40)
-    sideShadow.BackgroundTransparency = 1
-    sideShadow.Image = "rbxassetid://6014261993"
-    sideShadow.ImageColor3 = Color3.fromRGB(0, 0, 0)
-    sideShadow.ImageTransparency = 0.35
-    sideShadow.ScaleType = Enum.ScaleType.Slice
-    sideShadow.SliceCenter = Rect.new(49, 49, 450, 450)
-    sideShadow.ZIndex = 7
-    sideShadow.Parent = sidePanel
-    self.State.SideShadow = sideShadow
-    local sideHeader = Instance.new("Frame")
-    sideHeader.Name = "SideHeader"
-    sideHeader.Size = UDim2.new(1, 0, 0, 40)
-    sideHeader.BackgroundColor3 = self.Theme.TopBarBg
-    sideHeader.BorderSizePixel = 0
-    sideHeader.ZIndex = 9
-    sideHeader.Parent = sidePanel
-    self:Corner(sideHeader, 16)
-    local sideFiller = Instance.new("Frame")
-    sideFiller.Position = UDim2.new(0, 0, 1, -12)
-    sideFiller.Size = UDim2.new(1, 0, 0, 12)
-    sideFiller.BackgroundColor3 = self.Theme.TopBarBg
-    sideFiller.BorderSizePixel = 0
-    sideFiller.ZIndex = 9
-    sideFiller.Parent = sideHeader
-    local sideDivider = Instance.new("Frame")
-    sideDivider.Size = UDim2.new(1, 0, 0, 1)
-    sideDivider.Position = UDim2.new(0, 0, 1, -1)
-    sideDivider.BackgroundColor3 = self.Theme.Border
-    sideDivider.BorderSizePixel = 0
-    sideDivider.ZIndex = 10
-    sideDivider.Parent = sideHeader
-    local sideIcon = Instance.new("ImageLabel")
-    sideIcon.Name = "SideIcon"
-    sideIcon.Position = UDim2.new(0, 12, 0.5, -8)
-    sideIcon.Size = UDim2.new(0, 16, 0, 16)
-    sideIcon.BackgroundTransparency = 1
-    sideIcon.Image = Icons.Avatar or "rbxassetid://10747373176"
-    sideIcon.ImageColor3 = self.Theme.Accent
-    sideIcon.ZIndex = 10
-    sideIcon.Parent = sideHeader
-    local sideTitle = Instance.new("TextLabel")
-    sideTitle.Name = "Title"
-    sideTitle.Position = UDim2.new(0, 34, 0, 0)
-    sideTitle.Size = UDim2.new(1, -70, 1, 0)
-    sideTitle.BackgroundTransparency = 1
-    sideTitle.Font = Enum.Font.GothamBold
-    sideTitle.Text = "Avatar Preview"
-    sideTitle.TextColor3 = self.Theme.TextPrimary
-    sideTitle.TextSize = 13
-    sideTitle.TextXAlignment = Enum.TextXAlignment.Left
-    sideTitle.ZIndex = 10
-    sideTitle.Parent = sideHeader
-    local sideCloseBtn = Instance.new("ImageButton")
-    sideCloseBtn.Name = "CloseBtn"
-    sideCloseBtn.Size = UDim2.new(0, 24, 0, 24)
-    sideCloseBtn.Position = UDim2.new(1, -34, 0.5, -12)
-    sideCloseBtn.BackgroundColor3 = Color3.fromRGB(24, 24, 32)
-    sideCloseBtn.Image = Icons.Close
-    sideCloseBtn.ImageColor3 = self.Theme.TextDim
-    sideCloseBtn.AutoButtonColor = false
-    sideCloseBtn.ZIndex = 10
-    sideCloseBtn.Parent = sideHeader
-    self:Corner(sideCloseBtn, 6)
-    self:Stroke(sideCloseBtn, self.Theme.Border, 1)
-    sideCloseBtn.MouseEnter:Connect(function()
-        self:Tween(sideCloseBtn, { BackgroundColor3 = Color3.fromRGB(220, 50, 70), ImageColor3 = Color3.fromRGB(255, 255, 255) }, 0.15)
-    end)
-    sideCloseBtn.MouseLeave:Connect(function()
-        self:Tween(sideCloseBtn, { BackgroundColor3 = Color3.fromRGB(24, 24, 32), ImageColor3 = self.Theme.TextDim }, 0.15)
-    end)
-    sideCloseBtn.MouseButton1Click:Connect(function()
-        self:ToggleSidePanel(false)
-    end)
-    local sideContent = Instance.new("ScrollingFrame")
-    sideContent.Name = "SideContent"
-    sideContent.Position = UDim2.new(0, 10, 0, 48)
-    sideContent.Size = UDim2.new(1, -20, 1, -58)
-    sideContent.BackgroundTransparency = 1
-    sideContent.BorderSizePixel = 0
-    sideContent.ScrollBarThickness = 3
-    sideContent.ScrollBarImageColor3 = self.Theme.Accent
-    sideContent.CanvasSize = UDim2.new(0, 0, 0, 0)
-    sideContent.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    sideContent.ZIndex = 9
-    sideContent.Parent = sidePanel
-    local sideLayout = Instance.new("UIListLayout")
-    sideLayout.Padding = UDim.new(0, 8)
-    sideLayout.SortOrder = Enum.SortOrder.LayoutOrder
-    sideLayout.Parent = sideContent
-    self:SetupPreview(sideContent)
-    local idleCard = Instance.new("Frame")
-    idleCard.Name = "IdleCard"
-    idleCard.Size = UDim2.new(1, 0, 0, 36)
-    idleCard.BackgroundColor3 = self.Theme.CardBg
-    idleCard.BorderSizePixel = 0
-    idleCard.ZIndex = 9
-    idleCard.Parent = sideContent
-    self:Corner(idleCard, 8)
-    self:Stroke(idleCard, self.Theme.Border, 1)
-    local idlePad = Instance.new("UIPadding")
-    idlePad.PaddingLeft = UDim.new(0, 12)
-    idlePad.PaddingRight = UDim.new(0, 12)
-    idlePad.Parent = idleCard
-    local idleLabel = Instance.new("TextLabel")
-    idleLabel.Size = UDim2.new(1, -50, 1, 0)
-    idleLabel.BackgroundTransparency = 1
-    idleLabel.Font = Enum.Font.GothamMedium
-    idleLabel.Text = "Auto Rotation (Вращение)"
-    idleLabel.TextColor3 = self.Theme.TextPrimary
-    idleLabel.TextSize = 11
-    idleLabel.TextXAlignment = Enum.TextXAlignment.Left
-    idleLabel.ZIndex = 10
-    idleLabel.Parent = idleCard
-    local switch = Instance.new("TextButton")
-    switch.Name = "Switch"
-    switch.Size = UDim2.new(0, 36, 0, 18)
-    switch.Position = UDim2.new(1, -36, 0.5, -9)
-    switch.BackgroundColor3 = self.Config.Toggles.PreviewRotate and self.Theme.Accent or Color3.fromRGB(36, 36, 46)
-    switch.Text = ""
-    switch.AutoButtonColor = false
-    switch.ZIndex = 10
-    switch.Parent = idleCard
-    self:Corner(switch, 9)
-    local knob = Instance.new("Frame")
-    knob.Name = "Knob"
-    knob.Size = UDim2.new(0, 14, 0, 14)
-    knob.Position = self.Config.Toggles.PreviewRotate and UDim2.new(1, -16, 0.5, -7) or UDim2.new(0, 2, 0.5, -7)
-    knob.BackgroundColor3 = self.Config.Toggles.PreviewRotate and Color3.fromRGB(20, 22, 30) or Color3.fromRGB(210, 215, 225)
-    knob.BorderSizePixel = 0
-    knob.ZIndex = 11
-    knob.Parent = switch
-    self:Corner(knob, 7)
-    switch.MouseButton1Click:Connect(function()
-        self.Config.Toggles.PreviewRotate = not self.Config.Toggles.PreviewRotate
-        local state = self.Config.Toggles.PreviewRotate
-        local knobColor = state and Color3.fromRGB(20, 22, 30) or Color3.fromRGB(210, 215, 225)
-        self:Tween(switch, { BackgroundColor3 = state and self.Theme.Accent or Color3.fromRGB(36, 36, 46) }, 0.2)
-        self:Tween(knob, { Position = state and UDim2.new(1, -16, 0.5, -7) or UDim2.new(0, 2, 0.5, -7), BackgroundColor3 = knobColor }, 0.2)
-    end)
-    local sideArrowBtn = Instance.new("TextButton")
-    sideArrowBtn.Name = "SideArrowBtn"
-    sideArrowBtn.AnchorPoint = Vector2.new(0, 0.5)
-    sideArrowBtn.Position = UDim2.new(1, 4, 0.5, 0)
-    sideArrowBtn.Size = UDim2.new(0, 24, 0, 56)
-    sideArrowBtn.BackgroundColor3 = self.Theme.TopBarBg
-    sideArrowBtn.BorderSizePixel = 0
-    sideArrowBtn.Text = ""
-    sideArrowBtn.AutoButtonColor = false
-    sideArrowBtn.ZIndex = 10
-    sideArrowBtn.Parent = main
-    self:Corner(sideArrowBtn, 8)
-    self:Stroke(sideArrowBtn, self.Theme.Border, 1)
-    self.State.SideArrowBtn = sideArrowBtn
-    local btnAvatarIcon = Instance.new("ImageLabel")
-    btnAvatarIcon.Name = "Icon"
-    btnAvatarIcon.Size = UDim2.new(0, 16, 0, 16)
-    btnAvatarIcon.Position = UDim2.new(0.5, -8, 0, 8)
-    btnAvatarIcon.BackgroundTransparency = 1
-    btnAvatarIcon.Image = Icons.Avatar or "rbxassetid://10747373176"
-    btnAvatarIcon.ImageColor3 = self.Theme.Accent
-    btnAvatarIcon.ZIndex = 11
-    btnAvatarIcon.Parent = sideArrowBtn
-    local btnArrowLbl = Instance.new("TextLabel")
-    btnArrowLbl.Name = "ArrowLabel"
-    btnArrowLbl.Size = UDim2.new(1, 0, 0, 22)
-    btnArrowLbl.Position = UDim2.new(0, 0, 0, 28)
-    btnArrowLbl.BackgroundTransparency = 1
-    btnArrowLbl.Font = Enum.Font.GothamBold
-    btnArrowLbl.Text = ">"
-    btnArrowLbl.TextColor3 = self.Theme.Accent
-    btnArrowLbl.TextSize = 14
-    btnArrowLbl.TextXAlignment = Enum.TextXAlignment.Center
-    btnArrowLbl.ZIndex = 11
-    btnArrowLbl.Parent = sideArrowBtn
-    self.State.SideArrowLabel = btnArrowLbl
-    sideArrowBtn.MouseEnter:Connect(function()
-        self:Tween(sideArrowBtn, { BackgroundColor3 = self.Theme.CardHover }, 0.15)
-    end)
-    sideArrowBtn.MouseLeave:Connect(function()
-        self:Tween(sideArrowBtn, { BackgroundColor3 = self.Theme.TopBarBg }, 0.15)
-    end)
-    sideArrowBtn.MouseButton1Click:Connect(function()
-        self:ToggleSidePanel()
-    end)
-    self:UpdateSidePanelPosition()
-end
-function Hub:UpdateSidePanelPosition()
-    local panel = self.State.SidePanel
-    local main = self.State.MainFrame or self.State.MainFrame
-    if not (panel and main) then return end
-    local halfMainW = main.Size.X.Offset / 2
-    local panelW = panel.Size.X.Offset
-    local cam = self.Services.Workspace.CurrentCamera
-    local vp = (cam and cam.ViewportSize) or Vector2.new(1280, 720)
-    local rightPos = main.Position.X.Offset + halfMainW + 44
-    if (main.Position.X.Scale * vp.X + rightPos + panelW) > vp.X then
-        panel.Position = UDim2.new(
-            main.Position.X.Scale,
-            main.Position.X.Offset - halfMainW - panelW - 14,
-            main.Position.Y.Scale,
-            main.Position.Y.Offset
-        )
-    else
-        panel.Position = UDim2.new(
-            main.Position.X.Scale,
-            rightPos,
-            main.Position.Y.Scale,
-            main.Position.Y.Offset
-        )
-    end
-end
-function Hub:ToggleSidePanel(forceState)
-    local panel = self.State.SidePanel
-    if not panel then return end
-    local isOpen = not self.State.SidePanelOpen
-    if forceState ~= nil then isOpen = forceState end
-    self.State.SidePanelOpen = isOpen
-    if self.State.SideArrowLabel then
-        self.State.SideArrowLabel.Text = isOpen and "<" or ">"
-    end
-    if isOpen then
-        self:UpdateSidePanelPosition()
-        panel.Visible = true
-        self:Tween(panel, { BackgroundTransparency = 0 }, 0.2)
-        task.spawn(function()
-            task.wait(0.05)
-            self:CloneLocalPlayerModel()
-        end)
-    else
-        local tw = self:Tween(panel, { BackgroundTransparency = 1 }, 0.15)
-        tw.Completed:Connect(function()
-            if not self.State.SidePanelOpen then
-                panel.Visible = false
-            end
-        end)
-    end
-end
 function Hub:InitCrosshair()
     if self.Crosshair.Gui then return end
     local screen = Instance.new("ScreenGui")
@@ -13697,20 +13140,6 @@ function Hub:AttachItemValueBadge(slot, val)
         badge.Size = UDim2.new(0, math.floor(w), 0, 16)
     end
 end
-function Hub:FindInventoryGui()
-    local lp = self.Services.Players.LocalPlayer
-    local pg = lp and lp:FindFirstChild("PlayerGui")
-    if not pg then return nil, nil end
-    local mainGui = pg:FindFirstChild("MainGUI")
-    local gameGui = mainGui and mainGui:FindFirstChild("Game")
-    local inv = (gameGui and gameGui:FindFirstChild("Inventory")) or pg:FindFirstChild("Inventory", true)
-    if not inv or not inv.Visible then return nil, nil end
-    local weapons = inv:FindFirstChild("Main") and inv.Main:FindFirstChild("Weapons")
-    if not weapons or not weapons.Visible then return inv, nil end
-    local items = weapons:FindFirstChild("Items")
-    local contWrapper = items and items:FindFirstChild("Container")
-    return inv, contWrapper
-end
 function Hub:FindTradeGui()
     local lp = self.Services.Players.LocalPlayer
     local pg = lp and lp:FindFirstChild("PlayerGui")
@@ -14169,7 +13598,6 @@ function Hub:UpdateLayoutForDevice()
     if self.State.Shadow then
         self.State.Shadow.Size = shadowSize
     end
-    self:UpdateSidePanelPosition()
 end
 function Hub:GetLogoAsset()
     local genv = (getgenv and getgenv()) or _G
@@ -15120,14 +14548,6 @@ function Hub:Init()
         end
         local matches = {}
         local tabOrder = { "Combat", "Visuals", "Misc", "Farm", "Skins", "Animation", "Maps", "Colors", "Settings" }
-        if q:find("avat") or q:find("rig") or q:find("3d") then
-            table.insert(matches, 1, {
-                Tab = "Visuals",
-                Title = "3D Avatar Preview",
-                Sub = "3D Rig Preview",
-                IsSidePreview = true
-            })
-        end
         for _, tabName in ipairs(tabOrder) do
             local tabFrame = self.State.Tabs[tabName]
             if tabFrame then
@@ -15214,7 +14634,7 @@ function Hub:Init()
                 badgeLbl.Size = UDim2.new(1, 0, 1, 0)
                 badgeLbl.BackgroundTransparency = 1
                 badgeLbl.Font = Enum.Font.GothamBold
-                badgeLbl.Text = item.IsSidePreview and "Avatar" or item.Tab
+                badgeLbl.Text = item.Tab
                 badgeLbl.TextColor3 = self.Theme.Accent
                 badgeLbl.TextSize = 9
                 badgeLbl.ZIndex = 84
@@ -15242,10 +14662,6 @@ function Hub:Init()
                 itemBtn.MouseButton1Click:Connect(function()
                     searchDropdown.Visible = false
                     searchBox.Text = ""
-                    if item.IsSidePreview then
-                        self:ToggleSidePanel(true)
-                        return
-                    end
                     self:SwitchTab(item.Tab)
                     task.spawn(function()
                         task.wait(0.05)
@@ -16233,6 +15649,8 @@ function Hub:ResolveToggleKey(title, configKey)
     local toggleMap = {
         ["Keybinds HUD"] = "KeybindsHUD",
         ["Silent Aim"] = "SilentAim",
+        ["Silent Aim FOV"] = "SilentAimFOV",
+        ["Show FOV Circle"] = "ShowFOVCircle",
         ["Wallbang"] = "AimWallbang",
         ["Prediction"] = "AimPrediction",
         ["Auto Shoot"] = "AutoShotMurderer",
@@ -17207,18 +16625,6 @@ function Hub:CreateButton(section, text, callback)
     end)
     return btn
 end
-function Hub:CreateLabel(section, text, color)
-    local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, 0, 0, 20)
-    lbl.BackgroundTransparency = 1
-    lbl.Font = Enum.Font.GothamMedium
-    lbl.Text = text
-    lbl.TextColor3 = color or self.Theme.TextDim
-    lbl.TextSize = 12
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.Parent = section
-    return lbl
-end
 function Hub:CreateKeybind(section, title, defaultKey, callback, configKey)
     local bindRow = Instance.new("Frame")
     bindRow.Size = UDim2.new(1, 0, 0, 30)
@@ -17336,6 +16742,15 @@ function Hub:BuildCombatTab(container)
     local sheriffSec = self:CreateSection(leftCol, "Sheriff")
     self:CreateToggle(sheriffSec, "Silent Aim", self.Config.Toggles.SilentAim, function(v)
         self.Config.Toggles.SilentAim = v
+    end)
+    self:CreateToggle(sheriffSec, "Silent Aim FOV", self.Config.Toggles.SilentAimFOV, function(v)
+        self.Config.Toggles.SilentAimFOV = v
+    end)
+    self:CreateToggle(sheriffSec, "Show FOV Circle", self.Config.Toggles.ShowFOVCircle, function(v)
+        self.Config.Toggles.ShowFOVCircle = v
+    end)
+    self:CreateSlider(sheriffSec, "FOV Radius", 30, 500, self.Config.Values.SilentAimFOVRadius, "px", function(v)
+        self.Config.Values.SilentAimFOVRadius = v
     end)
     self:CreateToggle(sheriffSec, "Wallbang", self.Config.Toggles.AimWallbang, function(v)
         self.Config.Toggles.AimWallbang = v
@@ -17523,11 +16938,6 @@ function Hub:BuildVisualsTab(container)
     end)
 
     local previewCard = self:CreateSection(rightColESP, "")
-    local headerSpacer = Instance.new("Frame")
-    headerSpacer.Name = "CardHeaderSpacer"
-    headerSpacer.Size = UDim2.new(1, 0, 0, 20)
-    headerSpacer.BackgroundTransparency = 1
-    headerSpacer.Parent = previewCard
 
     self:SetupPreview(previewCard)
     self:CreateToggle(previewCard, "Auto Rotation", self.Config.Toggles.PreviewRotate, function(v)
@@ -17871,105 +17281,6 @@ function Hub:BuildVisualsTab(container)
         self.Config.Values.CrosshairGap = v
         self:UpdateCrosshairGeometry()
     end)
-end
-function Hub:CreateToggleWithGear(section, title, defaultState, callback, gearCallback, configKey)
-    local regKey = self:ResolveToggleKey(title, configKey)
-    if regKey and self.Config.Toggles[regKey] == nil then
-        self.Config.Toggles[regKey] = defaultState
-    end
-    self.FeatureTitles = self.FeatureTitles or {}
-    if regKey then
-        self.FeatureTitles[regKey] = title
-    end
-
-    local row = Instance.new("Frame")
-    row.Size = UDim2.new(1, 0, 0, 30)
-    row.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
-    row.ClipsDescendants = true
-    row.Parent = section
-    self:Corner(row, 6)
-    self:Stroke(row, Color3.fromRGB(32, 32, 42), 1)
-
-    local lbl = Instance.new("TextLabel")
-    lbl.Position = UDim2.new(0, 10, 0, 0)
-    lbl.Size = UDim2.new(1, -80, 1, 0)
-    lbl.BackgroundTransparency = 1
-    lbl.Font = Enum.Font.GothamMedium
-    lbl.Text = title
-    lbl.TextColor3 = defaultState and self.Theme.TextPrimary or self.Theme.TextDim
-    lbl.TextSize = 12
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.Parent = row
-
-    local gearBtn = Instance.new("TextButton")
-    gearBtn.Size = UDim2.new(0, 22, 0, 20)
-    gearBtn.Position = UDim2.new(1, -72, 0.5, -10)
-    gearBtn.BackgroundColor3 = Color3.fromRGB(24, 24, 32)
-    gearBtn.Text = ""
-    gearBtn.AutoButtonColor = false
-    gearBtn.Parent = row
-    self:Corner(gearBtn, 4)
-    local gearStroke = self:Stroke(gearBtn, Color3.fromRGB(36, 36, 48), 1)
-
-    local gearIcon = Instance.new("ImageLabel")
-    gearIcon.Size = UDim2.new(0, 13, 0, 13)
-    gearIcon.Position = UDim2.new(0.5, -6, 0.5, -6)
-    gearIcon.BackgroundTransparency = 1
-    gearIcon.Image = Icons.Settings or "rbxassetid://10734950309"
-    gearIcon.ImageColor3 = Color3.fromRGB(160, 165, 180)
-    gearIcon.Parent = gearBtn
-
-    gearBtn.MouseEnter:Connect(function()
-        self:Tween(gearBtn, { BackgroundColor3 = Color3.fromRGB(34, 36, 48) }, 0.15)
-        self:Tween(gearStroke, { Color = self.Theme.Accent or Color3.fromRGB(130, 90, 255) }, 0.15)
-        self:Tween(gearIcon, { ImageColor3 = Color3.fromRGB(255, 255, 255) }, 0.15)
-    end)
-    gearBtn.MouseLeave:Connect(function()
-        self:Tween(gearBtn, { BackgroundColor3 = Color3.fromRGB(24, 24, 32) }, 0.15)
-        self:Tween(gearStroke, { Color = Color3.fromRGB(36, 36, 48) }, 0.15)
-        self:Tween(gearIcon, { ImageColor3 = Color3.fromRGB(160, 165, 180) }, 0.15)
-    end)
-    gearBtn.MouseButton1Click:Connect(function()
-        self:PlayUISound()
-        if gearCallback then gearCallback(gearBtn) end
-    end)
-
-    local switch = Instance.new("TextButton")
-    switch.Size = UDim2.new(0, 36, 0, 18)
-    switch.Position = UDim2.new(1, -44, 0.5, -9)
-    switch.BackgroundColor3 = defaultState and self.Theme.Accent or Color3.fromRGB(34, 34, 44)
-    switch.Text = ""
-    switch.AutoButtonColor = false
-    switch.Parent = row
-    self:Corner(switch, 10)
-
-    local circle = Instance.new("Frame")
-    circle.Size = UDim2.new(0, 14, 0, 14)
-    circle.Position = defaultState and UDim2.new(1, -16, 0.5, -7) or UDim2.new(0, 2, 0.5, -7)
-    circle.BackgroundColor3 = defaultState and (self.Theme.SwitchKnob or Color3.fromRGB(20, 20, 26)) or Color3.fromRGB(180, 180, 195)
-    circle.Parent = switch
-    self:Corner(circle, 7)
-
-    local state = defaultState
-    local function setVisual(s, fireCallback)
-        state = s
-        if regKey then self.Config.Toggles[regKey] = s end
-        local targetColor = s and self.Theme.Accent or Color3.fromRGB(34, 34, 44)
-        local targetPos = s and UDim2.new(1, -16, 0.5, -7) or UDim2.new(0, 2, 0.5, -7)
-        local knobColor = s and (self.Theme.SwitchKnob or Color3.fromRGB(20, 20, 26)) or Color3.fromRGB(180, 180, 195)
-        local textColor = s and self.Theme.TextPrimary or self.Theme.TextDim
-        self:Tween(switch, { BackgroundColor3 = targetColor }, 0.2)
-        self:Tween(circle, { Position = targetPos, BackgroundColor3 = knobColor }, 0.2)
-        self:Tween(lbl, { TextColor3 = textColor }, 0.2)
-        if fireCallback and callback then callback(state) end
-    end
-
-    switch.MouseButton1Click:Connect(function()
-        self:PlayUISound()
-        setVisual(not state, true)
-    end)
-
-    return row, setVisual
 end
 
 function Hub:CloseAntiModal()
@@ -18427,7 +17738,6 @@ function Hub:BuildMiscTab(container)
         self:TeleportToMap()
     end)
 end
-Hub.BuildFunTab = Hub.BuildMiscTab
 function Hub:BuildSkinsTab(container)
     local curSlot = "Gun"
     local topRow = Instance.new("Frame")
@@ -19131,6 +18441,17 @@ function Hub:BuildAnimationTab(container)
             self:RenderAnimationList()
         end)
     end
+    local countLabel = Instance.new("TextLabel")
+    countLabel.Size = UDim2.new(0, 140, 0, 28)
+    countLabel.Position = UDim2.new(1, -140, 0, 40)
+    countLabel.BackgroundTransparency = 1
+    countLabel.Font = Enum.Font.GothamMedium
+    countLabel.Text = "0 emotes"
+    countLabel.TextColor3 = self.Theme.TextDim
+    countLabel.TextSize = 10
+    countLabel.TextXAlignment = Enum.TextXAlignment.Right
+    countLabel.Parent = topPanel
+    self.Animations.CountLabel = countLabel
     local gridScroll = Instance.new("ScrollingFrame")
     gridScroll.Position = UDim2.new(0, 0, 0, 84)
     gridScroll.Size = UDim2.new(1, 0, 1, -84)
@@ -19171,9 +18492,16 @@ function Hub:BuildAnimationTab(container)
     loadLabel.ZIndex = 16
     loadLabel.Parent = loadOverlay
 
+    local searchToken = 0
     searchBar:GetPropertyChangedSignal("Text"):Connect(function()
         self.Animations.SearchQuery = searchBar.Text:lower()
-        self:RenderAnimationList(true)
+        searchToken = searchToken + 1
+        local myToken = searchToken
+        task.delay(0.15, function()
+            if myToken ~= searchToken then return end
+            if not (searchBar and searchBar.Parent) then return end
+            self:RenderAnimationList(true)
+        end)
     end)
 
     gridScroll:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
@@ -19324,6 +18652,14 @@ function Hub:RenderAnimationList(resetPage)
     end
 
     self.Animations.FilteredCount = #filtered
+    if self.Animations.CountLabel then
+        if q ~= "" then
+            self.Animations.CountLabel.Text = string.format("%d found", #filtered)
+        else
+            local unit = (tab == "Emotes") and "emotes" or (tab == "Animations") and "packs" or "saved"
+            self.Animations.CountLabel.Text = string.format("%d %s", #filtered, unit)
+        end
+    end
 end
 
 Hub.Palettes = {
@@ -19340,29 +18676,8 @@ Hub.Palettes = {
     { Name = "Colorblind",   Accent = Color3.fromHex("#56B4E9"), Murder = Color3.fromHex("#D55E00"), Sheriff = Color3.fromHex("#0072B2"), Hero = Color3.fromHex("#F0E442"), Innocent = Color3.fromHex("#999999") },
 }
 
-function Hub:BindTheme(instance, prop, key)
-    if not (instance and prop and key) then return end
-    self.ThemeRegistry = self.ThemeRegistry or {}
-    table.insert(self.ThemeRegistry, { Instance = instance, Property = prop, Key = key })
-    if self.Theme[key] then
-        pcall(function() instance[prop] = self.Theme[key] end)
-    end
-end
-
 function Hub:SetThemeColor(key, newColor)
     self.Theme[key] = newColor
-    if self.ThemeRegistry then
-        local valid = {}
-        for _, b in ipairs(self.ThemeRegistry) do
-            if b.Instance and b.Instance.Parent then
-                table.insert(valid, b)
-                if b.Key == key then
-                    self:Tween(b.Instance, { [b.Property] = newColor }, 0.15)
-                end
-            end
-        end
-        self.ThemeRegistry = valid
-    end
 
     pcall(function() self:RenderESP() end)
     if key == "SkeletonColor" or key == "MurderRed" or key == "SheriffBlue" or key == "HeroYellow" or key == "InnocentGray" then
@@ -19383,25 +18698,6 @@ function Hub:SetThemeColor(key, newColor)
     end
 end
 
-function Hub:ApplyPalette(p)
-    self:SetThemeColor("Accent", p.Accent)
-    self:SetThemeColor("MurderRed", p.Murder)
-    self:SetThemeColor("SheriffBlue", p.Sheriff)
-    self:SetThemeColor("HeroYellow", p.Hero)
-    self:SetThemeColor("InnocentGray", p.Innocent)
-    self:SetThemeColor("GunDrop", p.Hero)
-    self:SetThemeColor("TracerA", p.Accent)
-    self:SetThemeColor("TracerB", p.Murder)
-    self:SetThemeColor("Crosshair", p.Accent)
-    self.Config.ActivePalette = p.Name
-    if self.State.PaletteCards then
-        for name, stroke in pairs(self.State.PaletteCards) do
-            stroke.Color = (name == p.Name) and self.Theme.Accent or Color3.fromRGB(34, 34, 46)
-        end
-    end
-    self:Notify("Theme Applied", "Applied palette: " .. p.Name, 2.5)
-end
-
 function Hub:BuildColorsTab(container)
     local leftCol, rightCol = self:CreateDualColumnPage(container)
 
@@ -19410,8 +18706,6 @@ function Hub:BuildColorsTab(container)
         { Key = "SheriffBlue", Name = "Sheriff", Def = self.Theme.SheriffBlue or Color3.fromRGB(50, 140, 255) },
         { Key = "HeroYellow", Name = "Hero", Def = self.Theme.HeroYellow or Color3.fromRGB(255, 215, 0) },
         { Key = "InnocentGray", Name = "Innocent", Def = self.Theme.InnocentGray or Color3.fromRGB(195, 200, 215) },
-        { Key = "ZombieGreen", Name = "Zombie", Def = self.Theme.ZombieGreen or Color3.fromRGB(50, 225, 110) },
-        { Key = "SurvivorBlue", Name = "Survivor", Def = self.Theme.SurvivorBlue or Color3.fromRGB(50, 160, 255) },
     }
 
     local slotsRight = {
@@ -21089,15 +20383,8 @@ function Hub:ToggleMenu(state)
         self.State.MainFrame.Visible = true
         if self.State.Shadow then self.State.Shadow.Visible = true end
         self:Tween(self.State.MainFrame, { Size = targetSize }, 0.25)
-        if self.State.SidePanelOpen and self.State.SidePanel then
-            self:UpdateSidePanelPosition()
-            self.State.SidePanel.Visible = true
-            self:Tween(self.State.SidePanel, { BackgroundTransparency = 0 }, 0.2)
-        end
     else
         if self.State.Shadow then self.State.Shadow.Visible = false end
-        if self.State.SidePanel then self.State.SidePanel.Visible = false end
-        if self.State.SideTooltip then self.State.SideTooltip.Visible = false end
         local tw = self:Tween(self.State.MainFrame, { Size = UDim2.new(0, targetSize.X.Offset, 0, 0) }, 0.2)
         tw.Completed:Connect(function()
             if not self.State.IsOpen then
@@ -21134,26 +20421,8 @@ function Hub:SetupWindowDragging()
             )
             main.Position = newPos
             if shadow then shadow.Position = newPos end
-            self:UpdateSidePanelPosition()
         end
     end)
-end
-function Hub:IsMouseOverGui()
-    if not (self.State.Gui and self.State.Gui.Parent and self.State.Gui.Enabled) then
-        return false
-    end
-    local main = self.State.MainFrame or self.State.Main
-    if not (main and main.Visible) then
-        return false
-    end
-    local mouse = self.Services.Players.LocalPlayer:GetMouse()
-    local mx, my = mouse.X, mouse.Y
-    local pos = main.AbsolutePosition
-    local size = main.AbsoluteSize
-    if mx >= pos.X and mx <= (pos.X + size.X) and my >= pos.Y and my <= (pos.Y + size.Y) then
-        return true
-    end
-    return false
 end
 function Hub:SetupKeybinds()
     local lpTool = self.Services.Players.LocalPlayer
@@ -21166,6 +20435,11 @@ function Hub:SetupKeybinds()
                     t:SetAttribute("DynActHooked", true)
                     t.Activated:Connect(function()
                         if self.Config.Toggles.SilentAim and (os.clock() - self.Combat.LastShot) >= 0.25 then
+                            if self.Config.Toggles.SilentAimFOV then
+                                local m = self:GetMurderer()
+                                local mPart = m and m.Character and self:GetAimTargetPart(m.Character)
+                                if not (mPart and self:IsInSilentAimFOV(mPart.Position)) then return end
+                            end
                             self:ShootMurderer(self.Config.Toggles.AimWallbang, self.Config.Toggles.AimPrediction, false)
                         end
                     end)
@@ -21193,7 +20467,7 @@ function Hub:SetupKeybinds()
         end
 
         if input.UserInputType == Enum.UserInputType.MouseButton1 then
-            if self.Config.Toggles.SilentAim and not self:IsMouseOverGui() then
+            if self.Config.Toggles.SilentAim and not self.Services.UserInputService:GetFocusedTextBox() then
                 local lp = self.Services.Players.LocalPlayer
                 local char = lp and lp.Character
                 local gun = self:FindGun()
@@ -21201,6 +20475,11 @@ function Hub:SetupKeybinds()
                 local isGunEquipped = (gun and gun.Parent == char) or (equippedTool and self:IsWeaponTool(equippedTool, "Gun"))
                 if isGunEquipped then
                     if (os.clock() - self.Combat.LastShot) >= 0.25 then
+                        if self.Config.Toggles.SilentAimFOV then
+                            local m = self:GetMurderer()
+                            local mPart = m and m.Character and self:GetAimTargetPart(m.Character)
+                            if not (mPart and self:IsInSilentAimFOV(mPart.Position)) then return end
+                        end
                         self:ShootMurderer(self.Config.Toggles.AimWallbang, self.Config.Toggles.AimPrediction, false)
                     end
                 end
