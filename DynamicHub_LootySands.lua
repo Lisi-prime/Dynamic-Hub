@@ -426,6 +426,137 @@ function Hub:LoadConfig(name)
     return true, "Config '" .. cleanName .. "' loaded!"
 end
 
+local b64chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local function b64Encode(data)
+    if crypt and type(crypt.base64encode) == "function" then
+        local ok, res = pcall(crypt.base64encode, data)
+        if ok and type(res) == "string" then return res end
+    end
+    if type(base64_encode) == "function" then
+        local ok, res = pcall(base64_encode, data)
+        if ok and type(res) == "string" then return res end
+    end
+    return ((data:gsub(".", function(x)
+        local r, b = "", x:byte()
+        for i = 8, 1, -1 do r = r .. (b % 2 ^ i - b % 2 ^ (i - 1) > 0 and "1" or "0") end
+        return r
+    end) .. "0000"):gsub("%d%d%d?%d?%d?%d?", function(x)
+        if #x < 6 then return "" end
+        local c = 0
+        for i = 1, 6 do c = c + (x:sub(i, i) == "1" and 2 ^ (6 - i) or 0) end
+        return b64chars:sub(c + 1, c + 1)
+    end) .. ({ "", "==", "=" })[#data % 3 + 1])
+end
+
+local function b64Decode(data)
+    data = tostring(data or ""):gsub("[^" .. b64chars .. "=]", "")
+    if crypt and type(crypt.base64decode) == "function" then
+        local ok, res = pcall(crypt.base64decode, data)
+        if ok and type(res) == "string" and #res > 0 then return res end
+    end
+    if type(base64_decode) == "function" then
+        local ok, res = pcall(base64_decode, data)
+        if ok and type(res) == "string" and #res > 0 then return res end
+    end
+    return (data:gsub(".", function(x)
+        if x == "=" then return "" end
+        local r, f = "", (b64chars:find(x, 1, true) - 1)
+        for i = 6, 1, -1 do r = r .. (f % 2 ^ i - f % 2 ^ (i - 1) > 0 and "1" or "0") end
+        return r
+    end):gsub("%d%d%d?%d?%d?%d?%d?%d?", function(x)
+        if #x ~= 8 then return "" end
+        local c = 0
+        for i = 1, 8 do c = c + (x:sub(i, i) == "1" and 2 ^ (8 - i) or 0) end
+        return string.char(c)
+    end))
+end
+
+function Hub:ExportConfig(name)
+    local targetName = (name and name ~= "") and name or self.State.CurrentConfigName or "SharedConfig"
+    local path, cleanName = self:GetConfigFilePath(targetName)
+    if cleanName == "" then cleanName = "SharedConfig" end
+    local rf = readfile or (syn and syn.readfile)
+    local isf = isfile or (syn and syn.isfile)
+    local jsonStr = nil
+    if isf and rf and isf(path) then
+        local okR, content = pcall(rf, path)
+        if okR and type(content) == "string" and #content > 2 then
+            local okDec, dec = pcall(function() return self.Services.HttpService:JSONDecode(content) end)
+            if okDec and type(dec) == "table" then
+                dec.Name = cleanName
+                local okEnc, enc = pcall(function() return self.Services.HttpService:JSONEncode(dec) end)
+                if okEnc then jsonStr = enc end
+            end
+        end
+    end
+    if not jsonStr then
+        local cfgData = {
+            Name = cleanName,
+            Version = "1.0",
+            SavedAt = os and os.date and os.date("!%Y-%m-%d %H:%M:%SZ") or "Unknown",
+            Toggles = {},
+            Values = {},
+            MenuKey = self.Config.MenuKey and self.Config.MenuKey.Name or "RightControl",
+            AimbotKey = self.Config.AimbotKey and (typeof(self.Config.AimbotKey) == "EnumItem" and self.Config.AimbotKey.Name or tostring(self.Config.AimbotKey)) or "MouseButton2",
+            CarFastExitKey = self.Config.CarFastExitKey and (typeof(self.Config.CarFastExitKey) == "EnumItem" and self.Config.CarFastExitKey.Name or tostring(self.Config.CarFastExitKey)) or "E",
+            CarFastStopKey = self.Config.CarFastStopKey and (typeof(self.Config.CarFastStopKey) == "EnumItem" and self.Config.CarFastStopKey.Name or tostring(self.Config.CarFastStopKey)) or "LeftControl",
+            FeatureKeybinds = {},
+            FeatureKeybindModes = {},
+        }
+        for k, v in pairs(self.Config.Toggles) do cfgData.Toggles[k] = v end
+        for k, v in pairs(self.Config.Values) do
+            if typeof(v) == "Color3" then
+                cfgData.Values[k] = { __color3 = { math.floor(v.R * 255 + 0.5), math.floor(v.G * 255 + 0.5), math.floor(v.B * 255 + 0.5) } }
+            else
+                cfgData.Values[k] = v
+            end
+        end
+        if type(self.Config.FeatureKeybinds) == "table" then
+            for k, v in pairs(self.Config.FeatureKeybinds) do
+                if typeof(v) == "EnumItem" then cfgData.FeatureKeybinds[k] = v.Name end
+            end
+        end
+        if type(self.Config.FeatureKeybindModes) == "table" then
+            for k, v in pairs(self.Config.FeatureKeybindModes) do cfgData.FeatureKeybindModes[k] = v end
+        end
+        local okEnc, enc = pcall(function() return self.Services.HttpService:JSONEncode(cfgData) end)
+        if okEnc and enc then jsonStr = enc end
+    end
+    if not jsonStr then return nil, "Export failed" end
+    return "DH_CFG:" .. b64Encode(jsonStr), cleanName
+end
+
+function Hub:ImportConfig(rawText)
+    local txt = tostring(rawText or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if txt == "" then return false, "Empty text" end
+    if txt:sub(1, 7) == "DH_CFG:" then
+        txt = b64Decode(txt:sub(8))
+    end
+    local okDec, data = pcall(function()
+        return self.Services.HttpService:JSONDecode(txt)
+    end)
+    if not okDec or type(data) ~= "table" or (type(data.Toggles) ~= "table" and type(data.Values) ~= "table") then
+        return false, "Invalid config"
+    end
+    local rawName = tostring(data.Name or "SharedConfig"):gsub("^%s+", ""):gsub("%s+$", "")
+    local cleanName = self:SanitizeConfigName(rawName)
+    if cleanName == "" or cleanName:lower() == "default" then
+        cleanName = "SharedConfig"
+    end
+    data.Name = cleanName
+    local path = self:GetConfigFilePath(cleanName)
+    local wf = writefile or (syn and syn.writefile)
+    if not wf then return false, "writefile not supported" end
+    local okEnc, encoded = pcall(function()
+        return self.Services.HttpService:JSONEncode(data)
+    end)
+    if not okEnc or not encoded then return false, "JSON encode error" end
+    local okW = pcall(wf, path, encoded)
+    if not okW then return false, "Write failed" end
+    self:LoadConfig(cleanName)
+    return true, cleanName
+end
+
 function Hub:DeleteConfig(name)
     local path, cleanName = self:GetConfigFilePath(name)
     local df = delfile or (syn and syn.delfile) or removefile or deletefile
@@ -5382,6 +5513,109 @@ function Hub:BuildSettingsTab(container)
             refreshConfigList()
             updateAutoloadBtnVisual()
         end
+    end)
+
+    local shareRow = Instance.new("Frame")
+    shareRow.Size = UDim2.new(1, 0, 0, 28)
+    shareRow.BackgroundTransparency = 1
+    shareRow.Parent = cfgSec
+
+    local copyCfgBtn = Instance.new("TextButton")
+    copyCfgBtn.Size = UDim2.new(1, 0, 1, 0)
+    copyCfgBtn.BackgroundColor3 = Color3.fromRGB(24, 25, 34)
+    copyCfgBtn.Font = Enum.Font.GothamBold
+    copyCfgBtn.Text = "Copy Config Text"
+    copyCfgBtn.TextColor3 = Color3.fromRGB(230, 232, 245)
+    copyCfgBtn.TextSize = 11
+    copyCfgBtn.AutoButtonColor = false
+    copyCfgBtn.Parent = shareRow
+    self:Corner(copyCfgBtn, 6)
+    local copyStroke = self:Stroke(copyCfgBtn, Color3.fromRGB(40, 42, 56), 1)
+    copyCfgBtn.MouseEnter:Connect(function()
+        self:Tween(copyCfgBtn, { BackgroundColor3 = Color3.fromRGB(32, 34, 46) }, 0.14)
+        self:Tween(copyStroke, { Color = Color3.fromRGB(65, 68, 90) }, 0.14)
+    end)
+    copyCfgBtn.MouseLeave:Connect(function()
+        self:Tween(copyCfgBtn, { BackgroundColor3 = Color3.fromRGB(24, 25, 34) }, 0.14)
+        self:Tween(copyStroke, { Color = Color3.fromRGB(40, 42, 56) }, 0.14)
+    end)
+
+    local importRow = Instance.new("Frame")
+    importRow.Size = UDim2.new(1, 0, 0, 28)
+    importRow.BackgroundTransparency = 1
+    importRow.Parent = cfgSec
+
+    local importBox = Instance.new("TextBox")
+    importBox.Size = UDim2.new(1, -76, 1, 0)
+    importBox.Position = UDim2.new(0, 0, 0, 0)
+    importBox.BackgroundColor3 = Color3.fromRGB(16, 16, 22)
+    importBox.Font = Enum.Font.GothamMedium
+    importBox.PlaceholderText = "Paste friend's config..."
+    importBox.PlaceholderColor3 = Color3.fromRGB(95, 95, 110)
+    importBox.Text = ""
+    importBox.TextColor3 = Color3.fromRGB(235, 235, 245)
+    importBox.TextSize = 10
+    importBox.TextXAlignment = Enum.TextXAlignment.Left
+    importBox.ClearTextOnFocus = false
+    importBox.ClipsDescendants = true
+    importBox.Parent = importRow
+    self:Corner(importBox, 6)
+    self:Stroke(importBox, Color3.fromRGB(34, 34, 44), 1)
+    local impPad = Instance.new("UIPadding")
+    impPad.PaddingLeft = UDim.new(0, 8)
+    impPad.PaddingRight = UDim.new(0, 8)
+    impPad.Parent = importBox
+
+    local importBtn = Instance.new("TextButton")
+    importBtn.Size = UDim2.new(0, 70, 1, 0)
+    importBtn.Position = UDim2.new(1, -70, 0, 0)
+    importBtn.BackgroundColor3 = Color3.fromRGB(30, 32, 46)
+    importBtn.Font = Enum.Font.GothamBold
+    importBtn.Text = "Import"
+    importBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    importBtn.TextSize = 11
+    importBtn.AutoButtonColor = false
+    importBtn.Parent = importRow
+    self:Corner(importBtn, 6)
+    local impStroke = self:Stroke(importBtn, Color3.fromRGB(52, 56, 78), 1)
+
+    copyCfgBtn.MouseButton1Click:Connect(function()
+        self:PlayUISound()
+        local name = nameBox.Text:gsub("^%s+", ""):gsub("%s+$", "")
+        if name == "" then name = self.State.CurrentConfigName or "SharedConfig" end
+        local code, usedName = self:ExportConfig(name)
+        if code then
+            local setClip = setclipboard or toclipboard or (syn and syn.write_clipboard)
+            if typeof(setClip) == "function" then
+                pcall(setClip, code)
+                copyCfgBtn.Text = "Copied (" .. tostring(usedName) .. ")!"
+            else
+                importBox.Text = code
+                copyCfgBtn.Text = "Put in box below"
+            end
+            task.delay(1.8, function()
+                if copyCfgBtn and copyCfgBtn.Parent then copyCfgBtn.Text = "Copy Config Text" end
+            end)
+        end
+    end)
+
+    importBtn.MouseButton1Click:Connect(function()
+        self:PlayUISound()
+        local ok, res = self:ImportConfig(importBox.Text)
+        if ok then
+            importBox.Text = ""
+            nameBox.Text = res
+            self.State.CurrentConfigName = res
+            if self.State.CurrentConfigLabel then self.State.CurrentConfigLabel.Text = res end
+            refreshConfigList()
+            updateAutoloadBtnVisual()
+            importBtn.Text = "Added!"
+        else
+            importBtn.Text = "Invalid"
+        end
+        task.delay(1.8, function()
+            if importBtn and importBtn.Parent then importBtn.Text = "Import" end
+        end)
     end)
     nameBox.FocusLost:Connect(function()
         updateAutoloadBtnVisual()
