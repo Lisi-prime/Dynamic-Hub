@@ -4960,6 +4960,32 @@ function Hub:SetupEspUpdater()
         end)
     end
 
+    -- A player who joins already has listings, but the stand gets its Owner only when they claim it.
+    -- BoothListings does not change at that moment, so watch the stands' Owner attribute as well.
+    pcall(function()
+        local stands = Hub.Services.Workspace.Spawn.Hub.Stands
+        local pending = false
+        local function queue()
+            if pending or self.State.Unloaded then return end
+            pending = true
+            task.delay(0.25, function()
+                pending = false
+                self:OnHubThread(function()
+                    if self.Config.WatchlistEsp then pcall(function() self:UpdateWatchlistEsp(true) end) end
+                    if self.Config.EspBooths then pcall(function() self:UpdateBoothsEsp(true) end) end
+                end)
+            end)
+        end
+        local function hook(stand)
+            table.insert(self.State.Connections, stand:GetAttributeChangedSignal("Owner"):Connect(queue))
+        end
+        for _, st in ipairs(stands:GetChildren()) do hook(st) end
+        table.insert(self.State.Connections, stands.ChildAdded:Connect(function(st)
+            hook(st)
+            queue()
+        end))
+    end)
+
     task.spawn(function()
         while not self.State.Unloaded and task.wait(3.5) do
             if self.State.Unloaded then break end
@@ -6552,6 +6578,13 @@ end
 --   TradeInfo.MaxListingInBooth (50 on this build) is read at runtime, not hardcoded
 --   PIN: Net "RequestPINCheck" -> TradeSetPIN.Main.Pin.Label.Boxes["1".."4"] + Main.Buttons.Confirm -> Net:Invoke("RespondPINCheck", pin)
 
+function Hub:ClearAutoErrors()
+    self.State.AutoErrors = {}
+    self.State.AutoErrorSeen = {}
+    self.State.AutoErrorViewed = self.State.AutoErrorTotal or 0
+    if self.State.RefreshAutoErrorsUI then pcall(self.State.RefreshAutoErrorsUI) end
+end
+
 function Hub:LogAutoError(source, text)
     local key = tostring(source) .. "|" .. tostring(text)
     local now = os.clock()
@@ -6559,6 +6592,7 @@ function Hub:LogAutoError(source, text)
     if last and now - last < 30 then return end
     self.State.AutoErrorSeen[key] = now
 
+    self.State.AutoErrorTotal = (self.State.AutoErrorTotal or 0) + 1
     table.insert(self.State.AutoErrors, 1, {
         Time = os.date("%H:%M:%S"),
         Source = tostring(source),
@@ -6931,33 +6965,287 @@ function Hub:AddHoveredToList(configKey)
         return
     end
 
-    local price = editor.GetTypedPrice()
-    local priceSource = "из поля цены"
-    if not price then
-        pcall(function()
-            local rapCtl = require(self.Services.ReplicatedStorage.Controllers.Trading.RAPController)
-            local key = rapCtl:GetFilteredItemKey(exact.Type, exact.Item)
-            price = tonumber(rapCtl:FastGetRAP(exact.Type, exact.Item, key))
-        end)
-        priceSource = "по RAP"
-    end
-    if not price or price < 1 then
-        self:Notify(sourceName, "Нет RAP у этого предмета — впиши цену в поле цены и нажми бинд ещё раз")
-        return
-    end
-    price = math.floor(price)
+    -- Suggested price: the typed price box, otherwise the item's RAP. The prompt lets you change it.
+    local suggested = editor.GetTypedPrice()
+    -- game modules strip the calling thread's capability: look the RAP up in its own thread
+    local okRap, rap = self:Isolated(function()
+        local rapCtl = require(self.Services.ReplicatedStorage.Controllers.Trading.RAPController)
+        local key = rapCtl:GetFilteredItemKey(exact.Type, exact.Item)
+        return tonumber(rapCtl:FastGetRAP(exact.Type, exact.Item, key))
+    end)
+    if not okRap then rap = nil end
+    suggested = suggested or rap
 
-    local entry = {
-        Input = self:GetCopyableName(exact.Type, exact.Name),
-        Type = exact.Type,
-        Price = price,
-        Finisher = exact.Type == "Sword" and (exact.Item.Finisher and "yes" or "no") or nil,
-        Accessory = (exact.Type == "Sword" and editor.SkipAccessory) and "no" or nil,
-    }
-    local added = editor.AddEntry(entry)
-    if added and not added.Error then
-        print(string.format("[Dynamic Hub] %s: added %s/%s price %d (%s)", sourceName, exact.Type, exact.Name, price, priceSource))
+    local variant = self:DescribeVariant(exact.Type, exact.Item)
+    local isBuy = configKey == "AutoBuyList"
+    -- the window is built on the hub thread, whatever thread the bind fired on
+    self:OnHubThread(function() self:OpenPricePrompt({
+        Title = "Add to " .. sourceName,
+        Item = string.format("%s, %s%s", self:ResolveItemDisplayName(exact.Name, exact.Type),
+            AutoTradeTypeRu[exact.Type] or exact.Type, variant ~= "" and (", " .. variant) or ""),
+        Hint = isBuy and "Максимальная цена: купит за неё и дешевле" or "Цена продажи за 1 штуку",
+        Rap = rap,
+        Default = suggested and math.floor(suggested) or nil,
+        Accent = isBuy and IconColors.AutoBuy or IconColors.AutoSell,
+        VariantType = exact.Type,
+        VariantItem = exact.Item,
+    }, function(price, v)
+        v = v or {}
+        local entry = {
+            Input = self:GetCopyableName(exact.Type, exact.Name),
+            Type = exact.Type,
+            Price = price,
+            Finisher = exact.Type == "Sword" and (v.Finisher or (exact.Item.Finisher and "yes" or "no")) or nil,
+            Accessory = (exact.Type == "Sword" and editor.SkipAccessory) and "no" or nil,
+            MinKills = exact.Type == "Sword" and v.MinKills or nil,
+            Serial = v.MaxSerial and "yes" or nil,
+            MaxSerial = v.MaxSerial,
+        }
+        local added = editor.AddEntry(entry)
+        if added and not added.Error then
+            print(string.format("[Dynamic Hub] %s: added %s/%s price %d", sourceName, exact.Type, exact.Name, price))
+        end
+    end) end)
+end
+
+-- Small window in the middle of the screen: item, RAP, price box, Add / Cancel.
+-- onConfirm(price) is called with a whole number >= 1.
+function Hub:OpenPricePrompt(opts, onConfirm)
+    local gui = self.State.Gui
+    if not gui then return end
+    if self.State.PricePrompt then
+        pcall(function() self.State.PricePrompt:Destroy() end)
+        self.State.PricePrompt = nil
     end
+    local accent = opts.Accent or self.Theme.TextPrimary
+
+    local frame = Instance.new("CanvasGroup")
+    frame.Name = "PricePrompt"
+    frame.AnchorPoint = Vector2.new(0.5, 0.5)
+    frame.Position = UDim2.new(0.5, 0, 0.5, 0)
+    frame.Size = UDim2.new(0, 300, 0, 0)
+    frame.AutomaticSize = Enum.AutomaticSize.Y
+    frame.BackgroundColor3 = Color3.fromRGB(14, 14, 19)
+    frame.ZIndex = 400
+    frame.GroupTransparency = 1
+    frame.Parent = gui
+    self.State.PricePrompt = frame
+    self:Corner(frame, 10)
+    self:Stroke(frame, Color3.fromRGB(44, 44, 58), 1)
+    local scale = Instance.new("UIScale")
+    scale.Scale = 0.92
+    scale.Parent = frame
+
+    local pad = Instance.new("UIPadding")
+    pad.PaddingTop = UDim.new(0, 12)
+    pad.PaddingBottom = UDim.new(0, 12)
+    pad.PaddingLeft = UDim.new(0, 12)
+    pad.PaddingRight = UDim.new(0, 12)
+    pad.Parent = frame
+    local layout = Instance.new("UIListLayout")
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Padding = UDim.new(0, 8)
+    layout.Parent = frame
+
+    local function label(order, text, size, color, font, wrap)
+        local l = Instance.new("TextLabel")
+        l.Size = UDim2.new(1, 0, 0, 0)
+        l.AutomaticSize = Enum.AutomaticSize.Y
+        l.BackgroundTransparency = 1
+        l.Font = font or Enum.Font.GothamMedium
+        l.Text = text
+        l.TextSize = size
+        l.TextColor3 = color
+        l.TextWrapped = wrap ~= false
+        l.RichText = true
+        l.TextXAlignment = Enum.TextXAlignment.Left
+        l.LayoutOrder = order
+        l.Parent = frame
+        return l
+    end
+
+    local head = Instance.new("Frame")
+    head.Size = UDim2.new(1, 0, 0, 18)
+    head.BackgroundTransparency = 1
+    head.LayoutOrder = 1
+    head.Parent = frame
+    local dot = Instance.new("Frame")
+    dot.Size = UDim2.new(0, 8, 0, 8)
+    dot.Position = UDim2.new(0, 0, 0.5, -4)
+    dot.BackgroundColor3 = accent
+    dot.Parent = head
+    self:Corner(dot, 4)
+    local title = Instance.new("TextLabel")
+    title.Position = UDim2.new(0, 16, 0, 0)
+    title.Size = UDim2.new(1, -40, 1, 0)
+    title.BackgroundTransparency = 1
+    title.Font = Enum.Font.GothamBold
+    title.Text = opts.Title or "Price"
+    title.TextSize = 12
+    title.TextColor3 = self.Theme.TextPrimary
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Parent = head
+    local closeX = Instance.new("TextButton")
+    closeX.AnchorPoint = Vector2.new(1, 0.5)
+    closeX.Position = UDim2.new(1, 0, 0.5, 0)
+    closeX.Size = UDim2.new(0, 18, 0, 18)
+    closeX.BackgroundTransparency = 1
+    closeX.Font = Enum.Font.GothamBold
+    closeX.Text = "×"
+    closeX.TextSize = 12
+    closeX.TextColor3 = self.Theme.TextDim
+    closeX.Parent = head
+
+    label(2, opts.Item or "", 11, self.Theme.TextPrimary)
+    local info = opts.Hint or ""
+    if opts.Rap then
+        info = info .. string.format("\nRAP: <b>%s</b>", FormatNumber(opts.Rap))
+    elseif opts.Rap == nil and opts.ShowRap ~= false then
+        info = info .. "\nRAP: нет данных, впиши цену сам"
+    end
+    label(3, info, 10, self.Theme.TextDim)
+
+    -- Variant filters, same as in the list editor: swords get finisher + min kills, every type gets serial.
+    local getFinisher, getMinKills, getSerialOn, getMaxSerial
+    if opts.VariantType then
+        local item = type(opts.VariantItem) == "table" and opts.VariantItem or {}
+        local function prefill(holder, value)
+            local b = holder:FindFirstChildWhichIsA("TextBox")
+            if b and value then b.Text = tostring(value) end
+        end
+        local facts = {}
+        if opts.VariantType == "Sword" then
+            -- finisher is taken from the hovered copy itself, nothing to choose
+            local isFin = item.Finisher == true
+            getFinisher = function() return isFin end
+            table.insert(facts, isFin and "финишер" or "без финишера")
+            local row = self:CreateCellRow(frame, 24)
+            row.LayoutOrder = 4
+            local killsHolder, gK = self:CreateNumberCell(row, 1, "Минимум убийств, необязательно")
+            killsHolder.Size = UDim2.new(1, 0, 1, 0)
+            getMinKills = gK
+            self:Tooltip(killsHolder, "Пусто: подойдёт любое число убийств.")
+            if tonumber(item.Kills) then table.insert(facts, "убийств " .. FormatNumber(tonumber(item.Kills))) end
+        end
+        -- serial options only when this copy actually has a serial number
+        if tonumber(item.Serial) then
+            local rowS = self:CreateCellRow(frame, 24)
+            rowS.LayoutOrder = 5
+            local serialHolder, gMax = self:CreateNumberCell(rowS, 2, "Макс. номер серийника")
+            local _, gOn = self:CreateSwitchCell(rowS, 1, "Serial: Any", "Serial: Required", false, function(on)
+                serialHolder.Visible = on
+            end)
+            getSerialOn, getMaxSerial = gOn, gMax
+            prefill(serialHolder, item.Serial)
+            table.insert(facts, "серийник #" .. tostring(item.Serial))
+        end
+        if #facts > 0 then
+            label(6, "У этой копии: " .. table.concat(facts, ", "), 10, self.Theme.TextMuted)
+        end
+    end
+
+    local boxHolder = Instance.new("Frame")
+    boxHolder.Size = UDim2.new(1, 0, 0, 30)
+    boxHolder.BackgroundColor3 = Color3.fromRGB(20, 20, 27)
+    boxHolder.LayoutOrder = 7
+    boxHolder.Parent = frame
+    self:Corner(boxHolder, 6)
+    local boxStroke = self:Stroke(boxHolder, Color3.fromRGB(44, 44, 58), 1)
+    local box = Instance.new("TextBox")
+    box.Size = UDim2.new(1, -16, 1, 0)
+    box.Position = UDim2.new(0, 8, 0, 0)
+    box.BackgroundTransparency = 1
+    box.ClearTextOnFocus = false
+    box.Font = Enum.Font.GothamBold
+    box.PlaceholderText = "Цена в токенах"
+    box.PlaceholderColor3 = self.Theme.TextMuted
+    box.Text = opts.Default and tostring(opts.Default) or ""
+    box.TextSize = 12
+    box.TextColor3 = Color3.fromRGB(255, 210, 74)
+    box.TextXAlignment = Enum.TextXAlignment.Left
+    box.Parent = boxHolder
+
+    local errLbl = label(8, "", 10, self.Theme.DangerRed)
+    errLbl.Visible = false
+
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, 0, 0, 28)
+    row.BackgroundTransparency = 1
+    row.LayoutOrder = 9
+    row.Parent = frame
+    local function button(text, xScale, xOff, bg, fg)
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(0.5, -4, 1, 0)
+        b.Position = UDim2.new(xScale, xOff, 0, 0)
+        b.BackgroundColor3 = bg
+        b.AutoButtonColor = true
+        b.Font = Enum.Font.GothamBold
+        b.Text = text
+        b.TextSize = 11
+        b.TextColor3 = fg
+        b.Modal = true -- frees the mouse while the prompt is open
+        b.Parent = row
+        self:Corner(b, 6)
+        return b
+    end
+    local cancelBtn = button("Cancel", 0, 0, Color3.fromRGB(28, 28, 36), self.Theme.TextDim)
+    local addBtn = button("Add", 0.5, 4, accent, Color3.fromRGB(12, 12, 16))
+
+    local closed = false
+    local function close()
+        if closed then return end
+        closed = true
+        if self.State.PricePrompt == frame then self.State.PricePrompt = nil end
+        self:Tween(scale, { Scale = 0.92 }, 0.12)
+        local tw = self:Tween(frame, { GroupTransparency = 1 }, 0.12)
+        tw.Completed:Connect(function() frame:Destroy() end)
+    end
+    local function confirm()
+        if closed then return end
+        local price = tonumber((box.Text:gsub("[%s,]", "")))
+        if not price or price < 1 or price ~= price then
+            errLbl.Text = "Впиши цену: целое число от 1"
+            errLbl.Visible = true
+            boxStroke.Color = self.Theme.DangerRed
+            return
+        end
+        local variant = {}
+        if getFinisher then variant.Finisher = getFinisher() and "yes" or "no" end
+        if getMinKills then variant.MinKills = getMinKills() end
+        if getSerialOn and getSerialOn() then
+            local m = getMaxSerial()
+            if not m or m < 1 then
+                errLbl.Text = "Serial: Required включён, впиши макс. номер серийника"
+                errLbl.Visible = true
+                return
+            end
+            variant.MaxSerial = m
+        end
+        close()
+        onConfirm(math.floor(price), variant)
+    end
+    addBtn.MouseButton1Click:Connect(confirm)
+    cancelBtn.MouseButton1Click:Connect(close)
+    closeX.MouseButton1Click:Connect(close)
+    box.FocusLost:Connect(function(enter) if enter then confirm() end end)
+    box:GetPropertyChangedSignal("Text"):Connect(function()
+        if errLbl.Visible then
+            errLbl.Visible = false
+            boxStroke.Color = Color3.fromRGB(44, 44, 58)
+        end
+    end)
+
+    self:Tween(frame, { GroupTransparency = 0 }, 0.15)
+    self:Tween(scale, { Scale = 1 }, 0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+    -- focus after the bind key is released, so the key letter does not land in the box
+    task.delay(0.15, function()
+        if not closed and box.Parent then
+            pcall(function()
+                box:CaptureFocus()
+                box.CursorPosition = #box.Text + 1
+            end)
+        end
+    end)
 end
 
 -- ---------- VARIANT FILTERS ----------
@@ -8558,8 +8846,9 @@ function Hub:BuildAutoTradeStatusBar(page)
         if not tabBadge then
             local btn = self.State.Gui and self.State.Gui:FindFirstChild("TabBtn_Auto Trade", true)
             if not btn then return end
-            tabBadge = Instance.new("TextLabel")
+            tabBadge = Instance.new("TextButton")
             tabBadge.Name = "ErrorBadge"
+            tabBadge.AutoButtonColor = false
             tabBadge.AnchorPoint = Vector2.new(1, 0.5)
             tabBadge.Position = UDim2.new(1, -8, 0.5, 0)
             tabBadge.Size = UDim2.new(0, 0, 0, 16)
@@ -8578,7 +8867,10 @@ function Hub:BuildAutoTradeStatusBar(page)
             local sz = Instance.new("UISizeConstraint")
             sz.MinSize = Vector2.new(16, 16)
             sz.Parent = tabBadge
-            self:Tooltip(tabBadge, "Есть ошибки. Подробности в Error Log.")
+            self:Tooltip(tabBadge, "Новые ошибки. Открой вкладку, чтобы посмотреть, или кликни сюда, чтобы очистить журнал.")
+            tabBadge.MouseButton1Click:Connect(function()
+                self:ClearAutoErrors()
+            end)
         end
         tabBadge.Visible = n > 0
         tabBadge.Text = n > 99 and "99+" or tostring(n)
@@ -8605,7 +8897,12 @@ function Hub:BuildAutoTradeStatusBar(page)
         setSell(cfg.AutoSell and "ON" or "OFF", cfg.AutoSell and GREEN or GREY)
         local n = #(st.AutoErrors or {})
         setErr(tostring(n), n > 0 and RED or GREY)
-        updateBadge(n)
+        -- errors are "seen" while the Auto Trade tab is open in the menu
+        if cfg.ActiveTab == "Auto Trade" and st.IsOpen and st.MainFrame and st.MainFrame.Visible then
+            st.AutoErrorViewed = st.AutoErrorTotal or 0
+        end
+        local unseen = math.max(0, (st.AutoErrorTotal or 0) - (st.AutoErrorViewed or 0))
+        updateBadge(math.min(unseen, n))
     end
     update()
     task.spawn(function()
@@ -8807,11 +9104,9 @@ function Hub:BuildAutoTradeTab(page)
     end
     self.State.RefreshAutoErrorsUI = self:MakeDeferredRefresher(self.State.RefreshAutoErrorsUI)
 
-    self:CreateButton(secErr, "Clear Log", function()
-        self.State.AutoErrors = {}
-        self.State.AutoErrorSeen = {}
-        self.State.RefreshAutoErrorsUI()
-    end, self.Theme.DangerRed, self.Theme.DangerDark)
+    self:Tooltip(self:CreateButton(secErr, "Clear Log", function()
+        self:ClearAutoErrors()
+    end, self.Theme.DangerRed, self.Theme.DangerDark), "Очищает журнал и убирает красный счётчик с вкладки.")
 
     -- AUTO SELL
     local secSell = self:CreateSection(right, "Auto Sell", Icons.AutoSell, IconColors.AutoSell)
