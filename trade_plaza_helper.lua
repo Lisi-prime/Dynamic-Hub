@@ -119,6 +119,7 @@ local Hub = {
             MyBoothTracer = false,
             EspBooths = false,
             WatchlistEsp = true,
+            WatchPanel = true,      -- side panel with the Watchlist lots on this server
             -- Webhook
             WebhookEnabled = false,
             WebhookSales = true,
@@ -141,6 +142,7 @@ local Hub = {
             AutoBuyList = {},       -- { {Input, Type, Price(max), Finisher, Serial, MaxSerial, MinKills} }
             AutoSellList = {},      -- { {Input, Type, Price, Finisher, Accessory, Serial, MaxSerial, MinKills} }
             AutoHopValue = 10,
+            WatchPanelPos = "",     -- "x,y" in pixels after you drag the Watchlist panel; empty = default spot
             AutoHopUnit = "min",    -- "sec" | "min" | "hour"
             TradePIN = "",
             -- Binds are stored by name (KeyCode / UserInputType) so the JSON config can hold them
@@ -2790,6 +2792,7 @@ local BindableFeatures = {
     ["EspBooths"] = true,
     ["WatchlistEsp"] = true,
     ["AntiAFK"] = true,
+    ["WatchPanel"] = true,
 }
 
 function Hub:CreateToggle(section, title, defaultState, callback, configKey, hasKeybind, gearCallback)
@@ -4137,6 +4140,16 @@ local HopUnitRu = { sec = "sec", min = "min", hour = "hour" }
 local HOP_MIN_SECONDS = 10
 local SELL_MAX_FAILS = 3
 local BUY_RETRY_SECONDS = 15
+local BUY_PARALLEL = 3          -- purchases sent at the same time
+local BUY_FAST_RETRY = 1.5      -- retry delay when the server says "too fast"
+local SELL_GAP = 0.12           -- pause between two listings
+
+-- Server answers that mean "slow down", not "this cannot work": they never count as a failure.
+local function isRateLimitMsg(msg)
+    msg = tostring(msg or ""):lower()
+    return msg:find("too fast") or msg:find("slow down") or msg:find("cooldown") or msg:find("wait")
+        or msg:find("rate") or msg:find("too many") or msg:find("try again")
+end
 
 local function trimStr(s)
     return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
@@ -4159,17 +4172,183 @@ do
     Hub.State.EspFolder = espContainer
 end
 
+-- Hub notifications: own toasts in the bottom-right corner. Text wraps, height grows with the message,
+-- colour strip matches the section, click to close. Roblox's built-in notification cut long texts off.
+local NotifyColors = {
+    ["Auto Buy"] = "AutoBuy", ["Auto Sell"] = "AutoSell", ["Watchlist"] = "Watchlist", ["Teleport"] = "Teleport",
+    ["Server Hop"] = "HopTimer", ["Trade PIN"] = "Pin", ["Webhook"] = "Webhook", ["Sale"] = "Tracker",
+    ["Index"] = "Booth", ["Copy Name"] = "Booth", ["Booth"] = "Booth", ["Booths"] = "Booth",
+    ["Config"] = "Configs", ["Auto Config"] = "Configs", ["Anti-AFK"] = "Utilities",
+}
+
 function Hub:Notify(title, message)
+    title = tostring(title or "Dynamic Hub")
+    message = tostring(message or "")
+    -- callers can be game threads: build the toast on the hub thread
+    if self.State.Gui and self.State.HubDispatchConn and not self.State.Unloaded then
+        self:OnHubThread(function() self:ShowToast(title, message) end)
+        return
+    end
     task.spawn(function()
         pcall(function()
-            local StarterGui = game:GetService("StarterGui")
-            StarterGui:SetCore("SendNotification", {
-                Title = title or "Dynamic Hub",
-                Text = message or "",
-                Duration = 3
-            })
+            game:GetService("StarterGui"):SetCore("SendNotification", { Title = title, Text = message, Duration = 4 })
         end)
     end)
+end
+
+function Hub:ShowToast(title, message)
+    local gui = self.State.Gui
+    if not gui then return end
+    local holder = self.State.ToastHolder
+    if not (holder and holder.Parent) then
+        holder = Instance.new("Frame")
+        holder.Name = "Toasts"
+        holder.AnchorPoint = Vector2.new(1, 1)
+        holder.Position = UDim2.new(1, -16, 1, -150)
+        holder.Size = UDim2.new(0, 290, 1, -220)
+        holder.BackgroundTransparency = 1
+        holder.ZIndex = 450
+        holder.Parent = gui
+        local l = Instance.new("UIListLayout")
+        l.SortOrder = Enum.SortOrder.LayoutOrder
+        l.VerticalAlignment = Enum.VerticalAlignment.Bottom
+        l.Padding = UDim.new(0, 6)
+        l.Parent = holder
+        self.State.ToastHolder = holder
+        self.State.ToastOrder = 0
+    end
+
+    -- same toast again within a few seconds: bump a counter instead of stacking copies
+    local last = self.State.LastToast
+    if last and last.Frame.Parent and last.Title == title and last.Message == message and os.clock() - last.At < 4 then
+        last.Count += 1
+        last.At = os.clock()
+        last.TitleLabel.Text = string.format("%s  <font color=\"#8C90A8\">x%d</font>", title, last.Count)
+        last.Restart()
+        return
+    end
+
+    local key = NotifyColors[title]
+    local accent = (key and IconColors[key]) or Color3.fromRGB(170, 175, 200)
+    self.State.ToastOrder = (self.State.ToastOrder or 0) + 1
+
+    local toast = Instance.new("CanvasGroup")
+    toast.Name = "Toast"
+    toast.Size = UDim2.new(1, 0, 0, 0)
+    toast.AutomaticSize = Enum.AutomaticSize.Y
+    toast.BackgroundColor3 = Color3.fromRGB(14, 14, 19)
+    toast.GroupTransparency = 1
+    toast.LayoutOrder = self.State.ToastOrder
+    toast.ZIndex = 450
+    toast.Parent = holder
+    self:Corner(toast, 8)
+    self:Stroke(toast, Color3.fromRGB(42, 42, 56), 1)
+
+    local strip = Instance.new("Frame")
+    strip.Size = UDim2.new(0, 3, 1, 0)
+    strip.BackgroundColor3 = accent
+    strip.BorderSizePixel = 0
+    strip.ZIndex = 451
+    strip.Parent = toast
+
+    local body = Instance.new("Frame")
+    body.Size = UDim2.new(1, 0, 0, 0)
+    body.AutomaticSize = Enum.AutomaticSize.Y
+    body.BackgroundTransparency = 1
+    body.ZIndex = 451
+    body.Parent = toast
+    local pad = Instance.new("UIPadding")
+    pad.PaddingTop = UDim.new(0, 8)
+    pad.PaddingBottom = UDim.new(0, 10)
+    pad.PaddingLeft = UDim.new(0, 12)
+    pad.PaddingRight = UDim.new(0, 10)
+    pad.Parent = body
+    local bl = Instance.new("UIListLayout")
+    bl.SortOrder = Enum.SortOrder.LayoutOrder
+    bl.Padding = UDim.new(0, 3)
+    bl.Parent = body
+
+    local t = Instance.new("TextLabel")
+    t.Size = UDim2.new(1, 0, 0, 0)
+    t.AutomaticSize = Enum.AutomaticSize.Y
+    t.BackgroundTransparency = 1
+    t.Font = Enum.Font.GothamBold
+    t.RichText = true
+    t.Text = title
+    t.TextColor3 = accent
+    t.TextSize = 11
+    t.TextWrapped = true
+    t.TextXAlignment = Enum.TextXAlignment.Left
+    t.LayoutOrder = 1
+    t.ZIndex = 452
+    t.Parent = body
+
+    if message ~= "" then
+        local m = Instance.new("TextLabel")
+        m.Size = UDim2.new(1, 0, 0, 0)
+        m.AutomaticSize = Enum.AutomaticSize.Y
+        m.BackgroundTransparency = 1
+        m.Font = Enum.Font.GothamMedium
+        m.Text = message
+        m.TextColor3 = Color3.fromRGB(220, 222, 235)
+        m.TextSize = 10
+        m.TextWrapped = true
+        m.TextXAlignment = Enum.TextXAlignment.Left
+        m.LayoutOrder = 2
+        m.ZIndex = 452
+        m.Parent = body
+    end
+
+    local bar = Instance.new("Frame")
+    bar.AnchorPoint = Vector2.new(0, 1)
+    bar.Position = UDim2.new(0, 0, 1, 0)
+    bar.Size = UDim2.new(1, 0, 0, 2)
+    bar.BackgroundColor3 = accent
+    bar.BackgroundTransparency = 0.4
+    bar.BorderSizePixel = 0
+    bar.ZIndex = 453
+    bar.Parent = toast
+
+    local click = Instance.new("TextButton")
+    click.Size = UDim2.new(1, 0, 1, 0)
+    click.BackgroundTransparency = 1
+    click.Text = ""
+    click.ZIndex = 454
+    click.Parent = toast
+
+    -- longer text stays longer: 3 s + reading time, at most 9 s
+    local duration = math.clamp(3 + #message / 30, 3, 9)
+    local gone = false
+    local token = 0
+    local function dismiss()
+        if gone then return end
+        gone = true
+        local tw = self:Tween(toast, { GroupTransparency = 1 }, 0.2)
+        tw.Completed:Connect(function() toast:Destroy() end)
+    end
+    local function restart()
+        token += 1
+        local my = token
+        bar.Size = UDim2.new(1, 0, 0, 2)
+        self:Tween(bar, { Size = UDim2.new(0, 0, 0, 2) }, duration, Enum.EasingStyle.Linear)
+        task.delay(duration, function()
+            if my == token then dismiss() end
+        end)
+    end
+    click.MouseButton1Click:Connect(dismiss)
+
+    self:Tween(toast, { GroupTransparency = 0 }, 0.18)
+    restart()
+
+    self.State.LastToast = { Frame = toast, Title = title, Message = message, Count = 1, At = os.clock(), TitleLabel = t, Restart = restart }
+
+    -- keep at most 5 on screen
+    local list = {}
+    for _, ch in ipairs(holder:GetChildren()) do
+        if ch:IsA("CanvasGroup") then table.insert(list, ch) end
+    end
+    table.sort(list, function(a, b) return a.LayoutOrder < b.LayoutOrder end)
+    for i = 1, #list - 5 do list[i]:Destroy() end
 end
 
 -- ISOLATED GAME CALLS
@@ -4965,7 +5144,16 @@ function Hub:SetupEspUpdater()
     pcall(function()
         local stands = Hub.Services.Workspace.Spawn.Hub.Stands
         local pending = false
-        local function queue()
+        local function queue(stand)
+            if stand then
+                local o = stand:GetAttribute("Owner")
+                if o and o ~= 0 then
+                    self.State.BoothClaimedAt = self.State.BoothClaimedAt or {}
+                    self.State.BoothClaimedAt[tostring(o)] = os.clock()
+                    -- a seller just sat down: buy immediately, no 0.25 s wait
+                    if self.Config.AutoBuy then self:OnHubThread(function() self:AutoBuyScan() end) end
+                end
+            end
             if pending or self.State.Unloaded then return end
             pending = true
             task.delay(0.25, function()
@@ -4973,16 +5161,17 @@ function Hub:SetupEspUpdater()
                 self:OnHubThread(function()
                     if self.Config.WatchlistEsp then pcall(function() self:UpdateWatchlistEsp(true) end) end
                     if self.Config.EspBooths then pcall(function() self:UpdateBoothsEsp(true) end) end
+                    self:RefreshWatchPanel()
                 end)
             end)
         end
         local function hook(stand)
-            table.insert(self.State.Connections, stand:GetAttributeChangedSignal("Owner"):Connect(queue))
+            table.insert(self.State.Connections, stand:GetAttributeChangedSignal("Owner"):Connect(function() queue(stand) end))
         end
         for _, st in ipairs(stands:GetChildren()) do hook(st) end
         table.insert(self.State.Connections, stands.ChildAdded:Connect(function(st)
             hook(st)
-            queue()
+            queue(st)
         end))
     end)
 
@@ -5410,6 +5599,7 @@ function Hub:CollectMatchingListings(allListings)
         return foundList, watchItems
     end
 
+    local boothOwners = self:GetBoothOwners()
     for ownerId, items in pairs(allListings) do
         local sellerName = nil
         local pl = Hub.Services.Players:GetPlayerByUserId(tonumber(ownerId))
@@ -5429,15 +5619,19 @@ function Hub:CollectMatchingListings(allListings)
                 table.insert(foundList, {
                     Id = tostring(ownerId) .. "_" .. tostring(listId),
                     Name = dispName ~= "" and dispName or rawName,
+                    Variant = self:DescribeVariant(itemData.Type, type(itemData.Item) == "table" and itemData.Item or {}),
                     Amount = itemData.Amount or 1,
                     Price = itemData.Price or 0,
-                    Seller = sellerName
+                    Seller = sellerName,
+                    HasBooth = boothOwners[tostring(ownerId)] == true,
                 })
             end
         end
     end
 
+    -- sellers sitting in a booth first (those can be bought now), then cheapest first
     table.sort(foundList, function(a, b)
+        if a.HasBooth ~= b.HasBooth then return a.HasBooth end
         return (a.Price or 0) < (b.Price or 0)
     end)
 
@@ -5445,224 +5639,337 @@ function Hub:CollectMatchingListings(allListings)
 end
 
 -- Helper: Top Banner Notification on Server Join / Rescan for Watchlist items
-function Hub:ShowJoinServerBanner(isManualRescan)
+
+-- Helper: Permanent Live Observer for new booth listings while on server
+-- ==================== WATCHLIST PANEL ====================
+-- Always-open side panel (black and white) with every lot on this server that matches Watchlist / Seller Teleport.
+-- Updates live: a lot appears when someone lists it or sits down with it, disappears when it is sold, removed
+-- or the seller leaves. Drag it by the header; toggle it with the Watchlist Panel switch or its keybind.
+local WP_W, WP_ROW, WP_VISIBLE = 300, 22, 10
+local WP_PRICE_W, WP_SELLER_W = 66, 104
+local WP = {
+    Bg = Color3.fromRGB(10, 10, 12), Line = Color3.fromRGB(58, 58, 62), White = Color3.fromRGB(245, 245, 245),
+    Light = Color3.fromRGB(200, 200, 204), Grey = Color3.fromRGB(130, 130, 136), Dark = Color3.fromRGB(85, 85, 90),
+}
+
+function Hub:SetupWatchPanel()
+    local gui = self.State.Gui
+    if not gui or (self.State.WatchPanel and self.State.WatchPanel.Parent) then return end
+
+    local panel = Instance.new("Frame")
+    panel.Name = "WatchlistPanel"
+    panel.AnchorPoint = Vector2.new(1, 0.5)
+    panel.Position = UDim2.new(1, -16, 0.5, 0)
+    panel.Size = UDim2.new(0, WP_W, 0, 0)
+    panel.AutomaticSize = Enum.AutomaticSize.Y
+    panel.BackgroundColor3 = WP.Bg
+    panel.Visible = self.Config.WatchPanel ~= false
+    panel.ZIndex = 300
+    panel.Parent = gui
+    self:Corner(panel, 8)
+    self:Stroke(panel, WP.Line, 1)
+    self.State.WatchPanel = panel
+
+    self:ApplyWatchPanelPos()
+
+    local layout = Instance.new("UIListLayout")
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Parent = panel
+
+    -- header: title, counter, close; drag handle
+    local header = Instance.new("Frame")
+    header.Size = UDim2.new(1, 0, 0, 30)
+    header.BackgroundTransparency = 1
+    header.Active = true
+    header.LayoutOrder = 1
+    header.Parent = panel
+    local hIcon = Instance.new("ImageLabel")
+    hIcon.Size = UDim2.new(0, 14, 0, 14)
+    hIcon.Position = UDim2.new(0, 10, 0.5, -7)
+    hIcon.BackgroundTransparency = 1
+    hIcon.Image = Icons.Watchlist
+    hIcon.ImageColor3 = WP.White
+    hIcon.Parent = header
+    local title = Instance.new("TextLabel")
+    title.Position = UDim2.new(0, 30, 0, 0)
+    title.Size = UDim2.new(1, -110, 1, 0)
+    title.BackgroundTransparency = 1
+    title.Font = Enum.Font.GothamBold
+    title.Text = "Watchlist"
+    title.TextColor3 = WP.White
+    title.TextSize = 12
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Parent = header
+    local counter = Instance.new("TextLabel")
+    counter.AnchorPoint = Vector2.new(1, 0.5)
+    counter.Position = UDim2.new(1, -34, 0.5, 0)
+    counter.Size = UDim2.new(0, 0, 0, 18)
+    counter.AutomaticSize = Enum.AutomaticSize.X
+    counter.BackgroundColor3 = Color3.fromRGB(28, 28, 31)
+    counter.Font = Enum.Font.GothamBold
+    counter.Text = "0"
+    counter.TextColor3 = WP.Light
+    counter.TextSize = 10
+    counter.Parent = header
+    self:Corner(counter, 9)
+    local cPad = Instance.new("UIPadding")
+    cPad.PaddingLeft = UDim.new(0, 7)
+    cPad.PaddingRight = UDim.new(0, 7)
+    cPad.Parent = counter
+    local closeBtn = Instance.new("TextButton")
+    closeBtn.AnchorPoint = Vector2.new(1, 0.5)
+    closeBtn.Position = UDim2.new(1, -8, 0.5, 0)
+    closeBtn.Size = UDim2.new(0, 20, 0, 20)
+    closeBtn.BackgroundColor3 = Color3.fromRGB(28, 28, 31)
+    closeBtn.Font = Enum.Font.GothamBold
+    closeBtn.Text = "×"
+    closeBtn.TextColor3 = WP.Light
+    closeBtn.TextSize = 12
+    closeBtn.Parent = header
+    self:Corner(closeBtn, 4)
+    closeBtn.MouseButton1Click:Connect(function()
+        local setter = self.Controls.Toggles.WatchPanel
+        if setter then setter(false, true) else self:ToggleWatchPanel(false) end
+    end)
+
+    local sep = Instance.new("Frame")
+    sep.Size = UDim2.new(1, 0, 0, 1)
+    sep.BackgroundColor3 = WP.Line
+    sep.BorderSizePixel = 0
+    sep.LayoutOrder = 2
+    sep.Parent = panel
+
+    local body = Instance.new("Frame")
+    body.Size = UDim2.new(1, 0, 0, 0)
+    body.AutomaticSize = Enum.AutomaticSize.Y
+    body.BackgroundTransparency = 1
+    body.LayoutOrder = 3
+    body.Parent = panel
+    local bPad = Instance.new("UIPadding")
+    bPad.PaddingTop = UDim.new(0, 6)
+    bPad.PaddingBottom = UDim.new(0, 8)
+    bPad.PaddingLeft = UDim.new(0, 8)
+    bPad.PaddingRight = UDim.new(0, 8)
+    bPad.Parent = body
+    local bLayout = Instance.new("UIListLayout")
+    bLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    bLayout.Padding = UDim.new(0, 4)
+    bLayout.Parent = body
+
+    local function cell(parent, text, xs, xo, ws, wo, color, font, align)
+        local l = Instance.new("TextLabel")
+        l.Position = UDim2.new(xs, xo, 0, 0)
+        l.Size = UDim2.new(ws, wo, 1, 0)
+        l.BackgroundTransparency = 1
+        l.Font = font or Enum.Font.GothamMedium
+        l.RichText = true
+        l.Text = text
+        l.TextColor3 = color
+        l.TextSize = 10
+        l.TextXAlignment = align or Enum.TextXAlignment.Left
+        l.TextTruncate = Enum.TextTruncate.AtEnd
+        l.Parent = parent
+        return l
+    end
+    local NAME_W = -(WP_PRICE_W + WP_SELLER_W + 10)
+
+    local colHead = Instance.new("Frame")
+    colHead.Size = UDim2.new(1, 0, 0, 14)
+    colHead.BackgroundTransparency = 1
+    colHead.LayoutOrder = 1
+    colHead.Parent = body
+    cell(colHead, "Предмет", 0, 6, 1, NAME_W, WP.Grey)
+    cell(colHead, "Цена", 1, -(WP_PRICE_W + WP_SELLER_W), 0, WP_PRICE_W - 6, WP.Grey, nil, Enum.TextXAlignment.Right)
+    cell(colHead, "Продавец", 1, -WP_SELLER_W, 0, WP_SELLER_W - 4, WP.Grey)
+
+    local scroll = Instance.new("ScrollingFrame")
+    scroll.Size = UDim2.new(1, 0, 0, WP_ROW)
+    scroll.BackgroundTransparency = 1
+    scroll.BorderSizePixel = 0
+    scroll.ScrollBarThickness = 3
+    scroll.ScrollBarImageColor3 = WP.Dark
+    scroll.ScrollingDirection = Enum.ScrollingDirection.Y
+    scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    scroll.LayoutOrder = 2
+    scroll.Parent = body
+    local sLayout = Instance.new("UIListLayout")
+    sLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    sLayout.Padding = UDim.new(0, 2)
+    sLayout.Parent = scroll
+
+    local empty = Instance.new("TextLabel")
+    empty.Size = UDim2.new(1, 0, 0, 0)
+    empty.AutomaticSize = Enum.AutomaticSize.Y
+    empty.BackgroundTransparency = 1
+    empty.Font = Enum.Font.GothamMedium
+    empty.TextColor3 = WP.Grey
+    empty.TextSize = 10
+    empty.TextWrapped = true
+    empty.TextXAlignment = Enum.TextXAlignment.Left
+    empty.LayoutOrder = 3
+    empty.Parent = body
+
+    self.State.WatchPanelParts = { Scroll = scroll, Empty = empty, Counter = counter, ColHead = colHead, Cell = cell, NameW = NAME_W }
+
+    -- drag by the header; the spot is remembered in the config
+    local dragging, dragStart, startPos = false, nil, nil
+    header.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            -- AbsolutePosition is measured below the top bar even though this ScreenGui ignores the inset,
+            -- so convert relative to the ScreenGui itself; otherwise the panel jumps up by the top bar height.
+            local rel = panel.AbsolutePosition - gui.AbsolutePosition
+            panel.AnchorPoint = Vector2.new(0, 0)
+            panel.Position = UDim2.fromOffset(math.floor(rel.X + 0.5), math.floor(rel.Y + 0.5))
+            startPos = panel.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End and dragging then
+                    dragging = false
+                    self.Config.WatchPanelPos = string.format("p:%d,%d", panel.Position.X.Offset, panel.Position.Y.Offset)
+                end
+            end)
+        end
+    end)
+    table.insert(self.State.Connections, self.Services.UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local d = input.Position - dragStart
+            -- keep at least the header on screen
+            local view = gui.AbsoluteSize
+            local x = math.clamp(startPos.X.Offset + d.X, -WP_W + 60, view.X - 60)
+            local y = math.clamp(startPos.Y.Offset + d.Y, 0, view.Y - 30)
+            panel.Position = UDim2.fromOffset(x, y)
+        end
+    end))
+
+    -- players leaving / joining change seller names and booths; the 2 s loop is a safety net for anything missed
+    local function soon() self:OnHubThread(function() self:RefreshWatchPanel() end) end
+    table.insert(self.State.Connections, self.Services.Players.PlayerRemoving:Connect(soon))
+    table.insert(self.State.Connections, self.Services.Players.PlayerAdded:Connect(soon))
     task.spawn(function()
-        pcall(function()
-            local gethui = gethui or function() return game:GetService("CoreGui") end
-            local parent = gethui()
-            if not parent then return end
+        while not self.State.Unloaded and panel.Parent do
+            task.wait(2)
+            self:RefreshWatchPanel()
+        end
+    end)
+    self:RefreshWatchPanel(true)
+end
 
-            local old = parent:FindFirstChild("DynamicPlazaTopBanner")
-            if old then old:Destroy() end
+-- Puts the panel where the config says: "p:x,y" = offsets inside the ScreenGui, empty = default spot
+-- (right edge, vertical middle). Older saves without the "p:" prefix used another origin and are ignored.
+function Hub:ApplyWatchPanelPos()
+    local panel = self.State.WatchPanel
+    if not panel then return end
+    local px, py = tostring(self.Config.WatchPanelPos or ""):match("^p:(-?%d+),(-?%d+)$")
+    if px then
+        panel.AnchorPoint = Vector2.new(0, 0)
+        panel.Position = UDim2.fromOffset(tonumber(px), tonumber(py))
+    else
+        panel.AnchorPoint = Vector2.new(1, 0.5)
+        panel.Position = UDim2.new(1, -16, 0.5, 0)
+    end
+end
 
-            local gui = Instance.new("ScreenGui")
-            gui.Name = "DynamicPlazaTopBanner"
-            gui.ResetOnSpawn = false
-            gui.DisplayOrder = 9999
-            gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-            gui.Parent = parent
+function Hub:ResetWatchPanelPos()
+    self.Config.WatchPanelPos = ""
+    self:ApplyWatchPanelPos()
+end
 
-            local banner = Instance.new("Frame")
-            banner.Name = "Banner"
-            banner.Size = UDim2.new(0, 560, 0, 52)
-            banner.Position = UDim2.new(0.5, 0, 0, -70)
-            banner.AnchorPoint = Vector2.new(0.5, 0)
-            banner.BackgroundColor3 = Color3.fromRGB(15, 17, 24)
-            banner.BackgroundTransparency = 0.08
-            banner.BorderSizePixel = 0
-            banner.Parent = gui
+function Hub:ToggleWatchPanel(state)
+    if state == nil then state = not self.Config.WatchPanel end
+    self.Config.WatchPanel = state
+    if not (self.State.WatchPanel and self.State.WatchPanel.Parent) then self:SetupWatchPanel() end
+    if self.State.WatchPanel then
+        self.State.WatchPanel.Visible = state
+        if state then self:RefreshWatchPanel(true) end
+    end
+end
 
-            local corner = Instance.new("UICorner")
-            corner.CornerRadius = UDim.new(0, 8)
-            corner.Parent = banner
+-- Rebuilds the list when the set of lots changed (or force). New lots play a short sound.
+function Hub:RefreshWatchPanel(force)
+    local parts = self.State.WatchPanelParts
+    if not parts or self.State.WatchPanelBusy or self.State.Unloaded then return end
+    self.State.WatchPanelBusy = true
+    task.spawn(function()
+        local ok, err = pcall(function()
+            local m = self:GetTradeModules()
+            local all = m and m.Booth.BoothListings:Get()
+            local list, watchItems = self:CollectMatchingListings(all)
 
-            local stroke = Instance.new("UIStroke")
-            stroke.Color = Color3.fromRGB(80, 140, 255)
-            stroke.Thickness = 1.5
-            stroke.Parent = banner
-
-            local title = Instance.new("TextLabel")
-            title.Name = "Title"
-            title.Size = UDim2.new(1, -40, 0, 20)
-            title.Position = UDim2.new(0, 12, 0, 6)
-            title.BackgroundTransparency = 1
-            title.Font = Enum.Font.GothamBold
-            title.Text = isManualRescan and "ПЕРЕСКАНИРОВАНИЕ ВИТРИН..." or "СКАНИРОВАНИЕ ВИТРИН СЕРВЕРА..."
-            title.TextColor3 = Color3.fromRGB(120, 180, 255)
-            title.TextSize = 12
-            title.TextXAlignment = Enum.TextXAlignment.Left
-            title.Parent = banner
-
-            local content = Instance.new("TextLabel")
-            content.Name = "Content"
-            content.Size = UDim2.new(1, -24, 0, 20)
-            content.Position = UDim2.new(0, 12, 0, 26)
-            content.BackgroundTransparency = 1
-            content.Font = Enum.Font.GothamMedium
-            content.Text = "Подключение к репликации рынка и проверка всех витрин..."
-            content.TextColor3 = Color3.fromRGB(190, 195, 210)
-            content.TextSize = 11
-            content.TextXAlignment = Enum.TextXAlignment.Left
-            content.Parent = banner
-
-            local closeBtn = Instance.new("TextButton")
-            closeBtn.Name = "CloseBtn"
-            closeBtn.Size = UDim2.new(0, 20, 0, 20)
-            closeBtn.Position = UDim2.new(1, -26, 0, 6)
-            closeBtn.BackgroundColor3 = Color3.fromRGB(26, 28, 38)
-            closeBtn.Font = Enum.Font.GothamBold
-            closeBtn.Text = "✕"
-            closeBtn.TextColor3 = Color3.fromRGB(170, 175, 190)
-            closeBtn.TextSize = 11
-            closeBtn.Parent = banner
-
-            local cCorner = Instance.new("UICorner")
-            cCorner.CornerRadius = UDim.new(0, 4)
-            cCorner.Parent = closeBtn
-
-            closeBtn.MouseButton1Click:Connect(function()
-                pcall(function() gui:Destroy() end)
-            end)
-
-            -- Slide down smoothly
-            local ts = Hub.Services.TweenService
-            pcall(function()
-                ts:Create(banner, TweenInfo.new(0.35, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
-                    Position = UDim2.new(0.5, 0, 0, 14)
-                }):Play()
-            end)
-
-            local bc = nil
-            local allListings = nil
-            local lastBooths = -1
-            local lastChangeTime = tick()
-            local startWait = tick()
-            local maxWait = isManualRescan and 3.0 or 14.0
-            local minWait = isManualRescan and 0.4 or 6.0
-            local soundPlayed = false
-
-            while (tick() - startWait < maxWait) and gui and gui.Parent do
-                pcall(function()
-                    bc = require(Hub.Services.ReplicatedStorage.Controllers.Booth.BoothController)
-                    if bc and bc.BoothListings then
-                        allListings = bc.BoothListings:Get()
-                    end
-                end)
-
-                local currentBooths = 0
-                local currentItems = 0
-                if allListings then
-                    for _, items in pairs(allListings) do
-                        currentBooths = currentBooths + 1
-                        for _, _ in pairs(items) do
-                            currentItems = currentItems + 1
-                        end
-                    end
+            local newOne = false
+            for _, f in ipairs(list) do
+                if not self.State.NotifiedListings[f.Id] then
+                    self.State.NotifiedListings[f.Id] = true
+                    newOne = true
                 end
-
-                if currentBooths ~= lastBooths then
-                    lastBooths = currentBooths
-                    lastChangeTime = tick()
-                end
-
-                local foundList, watchItems = self:CollectMatchingListings(allListings)
-
-                if #foundList > 0 then
-                    -- Items found! Transform banner immediately to success state
-                    stroke.Color = Color3.fromRGB(80, 220, 120)
-                    title.TextColor3 = Color3.fromRGB(80, 220, 120)
-                    title.Text = string.format("НА СЕРВЕРЕ НАЙДЕНО ЛОТОВ: %d", #foundList)
-
-                    local maxRows = math.min(#foundList, 4)
-                    local lines = {}
-                    for i = 1, maxRows do
-                        local f = foundList[i]
-                        table.insert(lines, string.format("• %s | x%d | Продавец: %s | %d токенов", f.Name, f.Amount, f.Seller, f.Price))
-                    end
-                    if #foundList > maxRows then
-                        table.insert(lines, string.format("... и еще %d лотов на сервере", #foundList - maxRows))
-                    end
-
-                    content.Text = table.concat(lines, "\n")
-                    content.TextColor3 = Color3.fromRGB(240, 240, 245)
-                    content.Size = UDim2.new(1, -24, 0, (#lines * 18) + 4)
-
-                    local newHeight = 32 + (#lines * 18) + 12
-                    ts:Create(banner, TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
-                        Size = UDim2.new(0, 560, 0, newHeight)
-                    }):Play()
-
-                    if not soundPlayed then
-                        soundPlayed = true
-                        pcall(function()
-                            local sound = Instance.new("Sound")
-                            sound.SoundId = "rbxassetid://1053296915"
-                            sound.Volume = 0.55
-                            sound.Parent = Hub.Services.SoundService
-                            sound:Play()
-                            game:GetService("Debris"):AddItem(sound, 3)
-                        end)
-                    end
-                else
-                    content.Text = string.format("Загружено витрин: %d | Предметов на рынке: %d...", currentBooths, currentItems)
-                end
-
-                -- Stabilization condition: Must wait at least minWait seconds, and check if booth count hasn't changed for 3.0s or full capacity reached
-                local elapsed = tick() - startWait
-                if elapsed >= minWait then
-                    if currentBooths >= 26 or (currentBooths > 0 and (tick() - lastChangeTime >= 3.0)) then
-                        break
-                    end
-                end
-
-                task.wait(0.3)
             end
-
-            if not gui or not gui.Parent then return end
-
-            local finalFound, watchItems = self:CollectMatchingListings(allListings)
-            if #finalFound > 0 then
-                -- Keep visible for 25s
-                task.delay(25, function()
-                    if gui and gui.Parent then
-                        pcall(function()
-                            local t = ts:Create(banner, TweenInfo.new(0.4, Enum.EasingStyle.Quart, Enum.EasingDirection.In), {
-                                Position = UDim2.new(0.5, 0, 0, -120)
-                            })
-                            t:Play()
-                            t.Completed:Connect(function() gui:Destroy() end)
-                        end)
-                    end
+            if newOne and self.State.WatchPanelPrimed then
+                pcall(function()
+                    local sound = Instance.new("Sound")
+                    sound.SoundId = "rbxassetid://1053296915"
+                    sound.Volume = 0.55
+                    sound.Parent = self.Services.SoundService
+                    sound:Play()
+                    game:GetService("Debris"):AddItem(sound, 3)
                 end)
-            else
-                stroke.Color = Color3.fromRGB(100, 110, 130)
-                title.TextColor3 = Color3.fromRGB(180, 185, 200)
-                title.Text = "ТОРГОВАЯ ПЛОЩАДКА: ВИТРИНЫ ПРОВЕРЕНЫ"
-                if #watchItems == 0 then
-                    content.Text = "Список Watchlist пуст. Введи название предмета в меню для отслеживания."
-                else
-                    content.Text = string.format("Проверено %d витрин. Искомых предметов из Watchlist не найдено.", lastBooths > 0 and lastBooths or 0)
+            end
+            self.State.WatchPanelPrimed = true
+
+            local ids = {}
+            for _, f in ipairs(list) do ids[#ids + 1] = f.Id .. ":" .. tostring(f.Price) .. ":" .. tostring(f.HasBooth) .. ":" .. tostring(f.Seller) end
+            local sig = table.concat(ids, "|") .. "#" .. tostring(#watchItems)
+            if sig == self.State.WatchPanelSig and not force then return end
+            self.State.WatchPanelSig = sig
+
+            local scroll, cell, NAME_W = parts.Scroll, parts.Cell, parts.NameW
+            for _, ch in ipairs(scroll:GetChildren()) do
+                if ch:IsA("Frame") then ch:Destroy() end
+            end
+            local inBooth = 0
+            for _, f in ipairs(list) do if f.HasBooth then inBooth += 1 end end
+            parts.Counter.Text = (#list > inBooth) and string.format("%d / %d", inBooth, #list) or tostring(#list)
+            parts.Counter.TextColor3 = #list > 0 and WP.White or WP.Grey
+
+            local scrollable = #list > WP_VISIBLE
+            for i, f in ipairs(list) do
+                local r = Instance.new("Frame")
+                r.Size = UDim2.new(1, scrollable and -6 or 0, 0, WP_ROW)
+                r.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+                r.BackgroundTransparency = f.HasBooth and 0.95 or 0.985
+                r.LayoutOrder = i
+                r.Parent = scroll
+                self:Corner(r, 4)
+                local name = string.format("<b>%s</b>", f.Name)
+                if f.Variant and f.Variant ~= "" then
+                    name = name .. string.format(" <font color=\"#828288\">%s</font>", f.Variant)
                 end
-                content.TextColor3 = Color3.fromRGB(160, 165, 175)
-
-                -- Keep visible for 10s (gives user time to read)
-                task.delay(10, function()
-                    if gui and gui.Parent then
-                        pcall(function()
-                            local t = ts:Create(banner, TweenInfo.new(0.4, Enum.EasingStyle.Quart, Enum.EasingDirection.In), {
-                                Position = UDim2.new(0.5, 0, 0, -70)
-                            })
-                            t:Play()
-                            t.Completed:Connect(function() gui:Destroy() end)
-                        end)
-                    end
-                end)
+                if (f.Amount or 1) > 1 then
+                    name = name .. string.format(" <font color=\"#C8C8CC\">x%d</font>", f.Amount)
+                end
+                local nameColor = f.HasBooth and WP.White or WP.Grey
+                cell(r, name, 0, 6, 1, NAME_W, nameColor)
+                cell(r, FormatNumber(f.Price), 1, -(WP_PRICE_W + WP_SELLER_W), 0, WP_PRICE_W - 6,
+                    f.HasBooth and WP.White or WP.Grey, Enum.Font.GothamBold, Enum.TextXAlignment.Right)
+                local seller = f.HasBooth and f.Seller or string.format("%s <font color=\"#55555A\">без лавки</font>", f.Seller)
+                cell(r, seller, 1, -WP_SELLER_W, 0, WP_SELLER_W - 4, f.HasBooth and WP.Light or WP.Dark)
+            end
+            local shown = math.min(#list, WP_VISIBLE)
+            scroll.Visible = shown > 0
+            parts.ColHead.Visible = shown > 0
+            scroll.Size = UDim2.new(1, 0, 0, shown * WP_ROW + math.max(0, shown - 1) * 2)
+            parts.Empty.Visible = shown == 0
+            if #watchItems == 0 then
+                parts.Empty.Text = "Watchlist пуст. Добавь предметы во вкладке Trade."
+            else
+                parts.Empty.Text = "Сейчас на сервере нет лотов из списка. Как только кто-то выставит их, они появятся здесь."
             end
         end)
+        self.State.WatchPanelBusy = false
+        if not ok then warn("[Dynamic Hub] watch panel: " .. tostring(err)) end
     end)
 end
 
--- Helper: Permanent Live Observer for new booth listings while on server
 function Hub:SetupBoothObserver()
     if self.State.BoothObserverSetup then return end
     self.State.BoothObserverSetup = true
@@ -5683,17 +5990,7 @@ function Hub:SetupBoothObserver()
                 local conn = bc.BoothListings:OnDataChange(function()
                     self:OnHubThread(function()
                     if self.State.Unloaded then return end
-                    local foundList = self:CollectMatchingListings(bc.BoothListings:Get())
-                    local hasNew = false
-                    for _, item in ipairs(foundList) do
-                        if not self.State.NotifiedListings[item.Id] then
-                            self.State.NotifiedListings[item.Id] = true
-                            hasNew = true
-                        end
-                    end
-                    if hasNew then
-                        self:ShowJoinServerBanner(true)
-                    end
+                    self:RefreshWatchPanel()
                     if self.Config.WatchlistEsp then
                         pcall(function() self:UpdateWatchlistEsp(true) end)
                     end
@@ -6808,6 +7105,7 @@ function Hub:ResolveAllTradeLists()
         if refresh then pcall(refresh) end
     end
     if self.Config.WatchlistEsp then pcall(function() self:UpdateWatchlistEsp(true) end) end
+    self:RefreshWatchPanel(true)
 end
 
 -- ---------- EXACT HOVER LOOKUP (HoverInfoController registry) ----------
@@ -7459,8 +7757,27 @@ function Hub:SetupTradeTracker()
 end
 
 -- ---------- AUTO BUY ----------
+-- UserIds (as strings) of players who sit in a booth right now. Listings of anyone else cannot be bought:
+-- the server answers "Invalid listing!" until the seller claims a stand.
+function Hub:GetBoothOwners()
+    local owners = {}
+    pcall(function()
+        for _, st in ipairs(self.Services.Workspace.Spawn.Hub.Stands:GetChildren()) do
+            local o = st:GetAttribute("Owner")
+            if o and o ~= 0 then owners[tostring(o)] = true end
+        end
+    end)
+    return owners
+end
+
 function Hub:AutoBuyScan()
-    if not self.Config.AutoBuy or self.State.AutoBuyBusy or self.State.Unloaded then return end
+    if not self.Config.AutoBuy or self.State.Unloaded then return end
+    if self.State.AutoBuyBusy then
+        -- a listing change arrived while we were buying: scan again as soon as this pass ends
+        self.State.AutoBuyRescan = true
+        return
+    end
+    self.State.AutoBuyRescan = false
     local m = self:GetTradeModules()
     if not m then return end
     self.State.AutoBuyBusy = true
@@ -7493,9 +7810,11 @@ function Hub:AutoBuyScan()
 
         local now = os.clock()
         local myId = tostring(LocalPlayer.UserId)
+        local boothOwners = self:GetBoothOwners()
         local candidates = {}
         for ownerId, items in pairs(all) do
-            if tostring(ownerId) ~= myId and type(items) == "table" then
+            -- sellers without a stand are skipped (no attempt, no error); the stand watcher rescans the moment they claim one
+            if tostring(ownerId) ~= myId and type(items) == "table" and boothOwners[tostring(ownerId)] then
                 for listingId, d in pairs(items) do
                     if type(d) == "table" and isTradeType(d.Type) then
                         local name = d.ItemName or (type(d.Item) == "table" and d.Item.Name)
@@ -7522,18 +7841,53 @@ function Hub:AutoBuyScan()
         if #candidates == 0 then return end
         table.sort(candidates, function(a, b) return a.Price < b.Price end)
 
+        -- Tokens and budget are reserved locally before a purchase is sent, so parallel purchases never overspend.
+        local tokens = self:GetTokens(m)
+        local reservedTokens, reservedBudget = 0, 0
+        local inFlight = 0
+
+        local function buy(c, owner, display)
+            local callOk, success, errMsg = self:Isolated(function() return m.Booth:PurchaseListing(owner, c.Id) end)
+            if callOk and success then
+                self.State.AutoBuyCount += 1
+                self.State.AutoBuySpent += c.Price
+                if self.Config.BuyBudgetOn then
+                    self.Config.BuyBudget = math.max(0, (tonumber(self.Config.BuyBudget) or 0) - c.Price)
+                    local setter = self.State.ConfigControls.BuyBudget
+                    if setter then self:OnHubThread(function() pcall(setter, self.Config.BuyBudget) end) end
+                end
+                self:NoteAutoBuy(c, owner.Name)
+                self:Notify("Auto Buy", string.format("Куплено: %s, %s, за %s", display, AutoTradeTypeRu[c.Type] or c.Type, FormatNumber(c.Price)))
+                print(string.format("[Dynamic Hub][Auto Buy] bought %s/%s listing %s from %s for %d", c.Type, c.Name, c.Id, owner.Name, c.Price))
+                if self.State.RefreshAutoBuyStats then self:OnHubThread(function() pcall(self.State.RefreshAutoBuyStats) end) end
+                -- a bought item may be on the Auto Sell list: list it right away
+                if self.Config.AutoSell then self:RequestAutoSellPass() end
+            else
+                local reason = callOk and tostring(errMsg or "сервер отказал без текста") or tostring(success)
+                local claimedAt = self.State.BoothClaimedAt and self.State.BoothClaimedAt[c.Owner]
+                local justClaimed = claimedAt and os.clock() - claimedAt < 5
+                if isRateLimitMsg(reason) or justClaimed then
+                    -- try this listing again shortly instead of waiting the normal retry time
+                    self.State.BuyAttempted[c.Id] = os.clock() - BUY_RETRY_SECONDS + BUY_FAST_RETRY
+                    self.State.AutoBuyRescan = true
+                else
+                    self:LogAutoError("Auto Buy", string.format("Покупка «%s» за %s у %s не прошла: %s", display, FormatNumber(c.Price), owner.Name, reason))
+                end
+            end
+            inFlight -= 1
+        end
+
         for _, c in ipairs(candidates) do
             if not self.Config.AutoBuy or self.State.Unloaded then break end
             local display = self:ResolveItemDisplayName(c.Name, c.Type)
             local variant = self:DescribeVariant(c.Type, c.Item)
             if variant ~= "" then display = display .. " [" .. variant .. "]" end
-            local tokens = self:GetTokens(m)
-            if tokens and tokens < c.Price then
-                self:LogAutoError("Auto Buy", string.format("Не хватает токенов на «%s» за %s, есть %s", display, FormatNumber(c.Price), FormatNumber(tokens)))
+            if tokens and tokens - reservedTokens < c.Price then
+                self:LogAutoError("Auto Buy", string.format("Не хватает токенов на «%s» за %s, есть %s", display, FormatNumber(c.Price), FormatNumber(tokens - reservedTokens)))
                 break -- sorted cheapest first: nothing further is affordable either
             end
             if self.Config.BuyBudgetOn then
-                local budget = tonumber(self.Config.BuyBudget) or 0
+                local budget = (tonumber(self.Config.BuyBudget) or 0) - reservedBudget
                 if budget < c.Price then
                     self:LogAutoError("Auto Buy", string.format("Лимит трат: на «%s» за %s не хватает, осталось %s", display, FormatNumber(c.Price), FormatNumber(budget)))
                     break -- sorted cheapest first: nothing further fits the budget either
@@ -7541,31 +7895,25 @@ function Hub:AutoBuyScan()
             end
             local owner = self.Services.Players:GetPlayerByUserId(tonumber(c.Owner) or -1)
             if owner then
+                while inFlight >= BUY_PARALLEL do task.wait() end
                 self.State.BuyAttempted[c.Id] = os.clock()
-                local callOk, success, errMsg = self:Isolated(function() return m.Booth:PurchaseListing(owner, c.Id) end)
-                if callOk and success then
-                    self.State.AutoBuyCount += 1
-                    self.State.AutoBuySpent += c.Price
-                    if self.Config.BuyBudgetOn then
-                        self.Config.BuyBudget = math.max(0, (tonumber(self.Config.BuyBudget) or 0) - c.Price)
-                        local setter = self.State.ConfigControls.BuyBudget
-                        if setter then pcall(setter, self.Config.BuyBudget) end
-                    end
-                    self:NoteAutoBuy(c, owner.Name)
-                    self:Notify("Auto Buy", string.format("Куплено: %s, %s, за %s", display, AutoTradeTypeRu[c.Type] or c.Type, FormatNumber(c.Price)))
-                    print(string.format("[Dynamic Hub][Auto Buy] bought %s/%s listing %s from %s for %d", c.Type, c.Name, c.Id, owner.Name, c.Price))
-                    if self.State.RefreshAutoBuyStats then pcall(self.State.RefreshAutoBuyStats) end
-                else
-                    local reason = callOk and tostring(errMsg or "сервер отказал без текста") or tostring(success)
-                    self:LogAutoError("Auto Buy", string.format("Покупка «%s» за %s у %s не прошла: %s", display, FormatNumber(c.Price), owner.Name, reason))
-                end
+                reservedTokens += c.Price
+                if self.Config.BuyBudgetOn then reservedBudget += c.Price end
+                inFlight += 1
+                task.spawn(buy, c, owner, display)
             end
         end
+        local t0 = os.clock()
+        while inFlight > 0 and os.clock() - t0 < 30 do task.wait() end
     end)
 
     self.State.AutoBuyBusy = false
     if not ok then
         self:LogAutoError("Auto Buy", "Ошибка скана: " .. tostring(err))
+    end
+    if self.State.AutoBuyRescan and self.Config.AutoBuy and not self.State.Unloaded then
+        self.State.AutoBuyRescan = false
+        task.defer(function() self:AutoBuyScan() end)
     end
 end
 
@@ -7585,7 +7933,7 @@ function Hub:SetupAutoBuy()
     end
     task.spawn(function()
         while not self.State.Unloaded do
-            task.wait(1)
+            task.wait(0.5)
             if self.Config.AutoBuy then
                 self:AutoBuyScan()
             end
@@ -7642,8 +7990,27 @@ function Hub:HasPendingSell()
     return #self:CollectSellWork(m) > 0
 end
 
+-- Ask for a pass now (inventory changed, item bought, list edited). Repeated requests merge into one.
+function Hub:RequestAutoSellPass()
+    if self.State.AutoSellBusy then
+        self.State.AutoSellRepass = true
+        return
+    end
+    if self.State.AutoSellQueued then return end
+    self.State.AutoSellQueued = true
+    task.delay(0.1, function()
+        self.State.AutoSellQueued = false
+        if self.Config.AutoSell and not self.State.Unloaded then self:AutoSellPass() end
+    end)
+end
+
 function Hub:AutoSellPass()
-    if not self.Config.AutoSell or self.State.AutoSellBusy or self.State.Unloaded then return end
+    if not self.Config.AutoSell or self.State.Unloaded then return end
+    if self.State.AutoSellBusy then
+        self.State.AutoSellRepass = true
+        return
+    end
+    self.State.AutoSellRepass = false
     local m = self:GetTradeModules()
     if not m then return end
 
@@ -7679,10 +8046,16 @@ function Hub:AutoSellPass()
                     e.FailCount = 0
                     self:Notify("Auto Sell", string.format("Выставлено: %s за %s", tostring(e.Display or e.Resolved), FormatNumber(e.Price)))
                     print(string.format("[Dynamic Hub][Auto Sell] listed %s/%s key=%s price=%d", e.Type, e.Resolved, key, e.Price))
-                    task.wait(0.4)
+                    task.wait(SELL_GAP)
                 else
-                    e.FailCount = (e.FailCount or 0) + 1
                     local reason = callOk and tostring(errMsg or "сервер отказал без текста") or tostring(success)
+                    if isRateLimitMsg(reason) then
+                        -- server wants a pause: wait and go on with the next pass, this is not a failure
+                        self.State.AutoSellRepass = true
+                        task.wait(1)
+                        return
+                    end
+                    e.FailCount = (e.FailCount or 0) + 1
                     self:LogAutoError("Auto Sell", string.format("«%s» за %s не выставлен, попытка %d из %d: %s",
                         tostring(e.Display or e.Input), FormatNumber(e.Price), e.FailCount, SELL_MAX_FAILS, reason))
                     if e.FailCount >= SELL_MAX_FAILS then
@@ -7702,12 +8075,28 @@ function Hub:AutoSellPass()
     if not ok then
         self:LogAutoError("Auto Sell", "Ошибка прохода: " .. tostring(err))
     end
+    if self.State.AutoSellRepass and self.Config.AutoSell and not self.State.Unloaded then
+        self.State.AutoSellRepass = false
+        task.delay(0.2, function() self:AutoSellPass() end)
+    end
 end
 
 function Hub:SetupAutoSell()
+    -- new item in the inventory (bought, traded, unboxed): list it at once instead of waiting for the poll
+    local m = self:GetTradeModules()
+    local r = m and self:GetInventoryReplion(m)
+    if r then
+        local okConn, conn = pcall(function()
+            return r:OnDataChange(function()
+                -- game-thread callback: hand over to the hub thread before touching anything
+                if self.Config.AutoSell then self:OnHubThread(function() self:RequestAutoSellPass() end) end
+            end)
+        end)
+        if okConn and conn then table.insert(self.State.Connections, conn) end
+    end
     task.spawn(function()
         while not self.State.Unloaded do
-            task.wait(3)
+            task.wait(1.5)
             if self.Config.AutoSell then
                 self:AutoSellPass()
             end
@@ -8155,8 +8544,18 @@ function Hub:BuildTradeHelperTab(page)
         self:UpdateWatchlistEsp(val)
     end, "WatchlistEsp"), "Подсвечивает лавки, где продаются предметы из списка ниже, с учётом финишера и серийника.")
 
+    self:Tooltip(self:CreateToggle(secWatch, "Watchlist Panel", self.Config.WatchPanel ~= false, function(val)
+        self:ToggleWatchPanel(val)
+    end, "WatchPanel", true), "Панель справа со всеми лотами из списка на этом сервере. Обновляется сама, двигается мышкой за шапку. Клавишу можно назначить шестерёнкой.")
+
+    self:Tooltip(self:CreateButton(secWatch, "Reset Panel Position", function()
+        self:ResetWatchPanelPos()
+        self:Notify("Watchlist", "Панель возвращена на место по умолчанию: справа посередине")
+    end, self.Theme.TextPrimary, self.Theme.SurfaceLight), "Возвращает панель Watchlist на место по умолчанию. Место панели хранится в конфиге.")
+
     local function watchChanged()
         self:UpdateWatchlistEsp(self.Config.WatchlistEsp)
+        self:RefreshWatchPanel(true)
     end
     self:CreateTradeListEditor(secWatch, "WatchlistEntries", "Watchlist", "", "", {
         NoPrice = true,
@@ -8190,9 +8589,10 @@ function Hub:BuildTradeHelperTab(page)
         "Открывает предмет в Index и жмёт поиск продавца игры. Поиск по другим серверам делает игра: финишер и серийник она может не учитывать, на этом сервере фильтр работает точно.")
 
     self:Tooltip(self:CreateButton(secTp, "Rescan Booths", function()
-        self:Notify("Booths", "Сканирование всех витрин сервера...")
-        self:ShowJoinServerBanner(true)
-    end, self.Theme.AccentGlow, self.Theme.SurfaceLight), "Проверяет все лавки этого сервера на предметы из Watchlist и Seller Teleport.")
+        local setter = self.Controls.Toggles.WatchPanel
+        if setter then setter(true, true) else self:ToggleWatchPanel(true) end
+        self:RefreshWatchPanel(true)
+    end, self.Theme.AccentGlow, self.Theme.SurfaceLight), "Заново проверяет все лавки сервера и открывает панель Watchlist.")
 
     -- CARD 4: DISCORD WEBHOOK
     local secWebhook = self:CreateSection(right, "Discord Webhook", Icons.Webhook, IconColors.Webhook)
@@ -8634,7 +9034,7 @@ function Hub:CreateTradeListEditor(section, configKey, sourceName, pricePlacehol
             del.Position = UDim2.new(1, -20, 0.5, -9)
             del.BackgroundColor3 = Color3.fromRGB(36, 18, 22)
             del.Font = Enum.Font.GothamBold
-            del.Text = "✕"
+            del.Text = "×"
             del.TextColor3 = Color3.fromRGB(255, 90, 100)
             del.TextSize = 10
             del.Parent = row
@@ -9774,6 +10174,13 @@ function Hub:ApplyAllRuntimeMods()
     if self.ResetHopTimer then pcall(function() self:ResetHopTimer() end) end
     if self.SetAntiAFK then pcall(function() self:SetAntiAFK(self.Config.AntiAFK == true) end) end
     if self.Config.WatchlistEsp and self.UpdateWatchlistEsp then pcall(function() self:UpdateWatchlistEsp(true) end) end
+    -- a loaded config can carry another panel spot and visibility
+    if self.State.WatchPanel then
+        pcall(function()
+            self:ApplyWatchPanelPos()
+            self.State.WatchPanel.Visible = self.Config.WatchPanel ~= false
+        end)
+    end
 end
 
 function Hub:SetupTradeInput()
@@ -9921,7 +10328,7 @@ function Hub:StartTradeEngine()
         self:ApplyUltraFastLoad(true)
     end
 
-    self:ShowJoinServerBanner()
+    self:SetupWatchPanel()
     self:SetupBoothObserver()
 
     self:ResolveAllTradeLists()
