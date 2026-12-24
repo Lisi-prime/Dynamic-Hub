@@ -6390,6 +6390,74 @@ function Hub:EnsureImmediatePainter()
     return true
 end
 
+function Hub:GetAbilityCharges(plr, char, abName, level, card, serverNow, hasServerCd)
+    if not (char and type(abName) == "string") then return nil, nil end
+
+    if card.chargeChar ~= char or card.chargeAb ~= abName then
+        card.chargeChar = char
+        card.chargeAb = abName
+        card.usesRemaining = nil
+        card.lastChargeCastAt = 0
+    end
+
+    if abName == "Tsunami" then
+        local maxC = 2 + ((level or 0) >= 1 and 1 or 0)
+        local chAttr = char:GetAttribute("TsunamiCharges")
+        if type(chAttr) == "number" then
+            return math.clamp(math.floor(chAttr + 0.5), 0, maxC), maxC
+        end
+        local usedAttr = char:GetAttribute("TsunamiUses")
+        if type(usedAttr) == "number" and usedAttr > 0 then
+            return math.clamp(maxC - math.floor(usedAttr + 0.5), 0, maxC), maxC
+        end
+        return hasServerCd and 0 or maxC, maxC
+    elseif abName == "Quantum Arena" then
+        local qAttr = char:GetAttribute("QuantumArenaCharge")
+        if type(qAttr) == "number" then
+            return math.max(0, math.floor(qAttr + 0.5)), nil
+        end
+    elseif abName == "Guardian Angel" then
+        local gaAttr = char:GetAttribute("GuardianAngelParriesLeft")
+        if type(gaAttr) == "number" then
+            return math.max(0, math.floor(gaAttr + 0.5)), nil
+        end
+    elseif abName == "Necromancer" then
+        local ncAttr = char:GetAttribute("NecromancersLeft")
+        if type(ncAttr) == "number" then
+            return math.max(0, math.floor(ncAttr + 0.5)), nil
+        end
+    elseif abName == "Titan Blade" then
+        local tbAttr = char:GetAttribute("TitanBladeParriesLeft")
+        if type(tbAttr) == "number" then
+            return math.max(0, math.floor(tbAttr + 0.5)), nil
+        end
+    end
+
+    local _, _, _, abMod = self:EnsureAbilityMeta()
+    local entry = abMod and abMod.All and abMod.All[abName]
+    local maxUses = (type(entry) == "table" and type(entry.uses) == "number" and entry.uses > 1) and entry.uses or nil
+    if maxUses then
+        if card.usesRemaining == nil then
+            card.usesRemaining = maxUses
+        end
+        if hasServerCd then
+            card.usesRemaining = 0
+        else
+            local castInfo = self.State.AbilityCasts and (self.State.AbilityCasts[char] or self.State.AbilityCasts[plr])
+            local castAt = castInfo and castInfo.at or 0
+            if castAt > (card.lastChargeCastAt or 0) + 0.05 then
+                card.lastChargeCastAt = castAt
+                card.usesRemaining = math.max(0, (card.usesRemaining or maxUses) - 1)
+            elseif card.usesRemaining <= 0 then
+                card.usesRemaining = maxUses
+            end
+        end
+        return card.usesRemaining, maxUses
+    end
+
+    return nil, nil
+end
+
 function Hub:UpdateAbilityESP()
     local gId = getthreadidentity or (syn and syn.get_thread_identity)
     local sId = setthreadidentity or (syn and syn.set_thread_identity)
@@ -6477,6 +6545,7 @@ function Hub:UpdateAbilityESP()
                         local expAttr = tonumber(char:GetAttribute("CooldownExpiration")) or 0
                         local remCd = math.max(0, expAttr - serverNow)
                         local cdTotal = math.max(baseCd, 0)
+                        local curCharges, maxCharges = self:GetAbilityCharges(plr, char, abName, level, card, serverNow, remCd > 0.02)
 
                         if expAttr > (card.cdExpSeen or 0) + 0.01 then
                             card.cdExpSeen = expAttr
@@ -6492,7 +6561,7 @@ function Hub:UpdateAbilityESP()
                         end
                         card.wasActive = active
 
-                        if remCd <= 0.02 then
+                        if remCd <= 0.02 and (curCharges == nil or curCharges <= 0) then
                             local castInfo = S.AbilityCasts and (S.AbilityCasts[char] or S.AbilityCasts[plr])
                             local castTime = (castInfo and castInfo.at) or card.castAt
                             if castTime and castTime > 0 and cdTotal > 0 then
@@ -6557,6 +6626,11 @@ function Hub:UpdateAbilityESP()
                         local isFrozen = blockedByPulse or blockedByAbs or blockedByRaging or blockedOther
                             or (pulseTimerRem > 0.05) or (absRem > 0.05)
 
+                        local chargeTag = nil
+                        if curCharges ~= nil then
+                            chargeTag = maxCharges and string.format("%d/%d", curCharges, maxCharges) or ("x" .. tostring(curCharges))
+                        end
+
                         local cdText, statusCol
                         if isFrozen then
                             cdText = freezeRem > 0.02 and string.format("FREEZING · %.2fs", freezeRem) or "FREEZING"
@@ -6570,6 +6644,9 @@ function Hub:UpdateAbilityESP()
                         else
                             cdText = "READY"
                             statusCol = Color3.fromRGB(110, 240, 155)
+                        end
+                        if chargeTag then
+                            cdText = cdText .. " · " .. chargeTag
                         end
 
                         pcall(function()
@@ -8176,15 +8253,15 @@ function Engine.ParryParams(speed, ping, frameTime, accuracy, keypress)
     local acc = math.clamp(tonumber(accuracy) or 50, 1, 100)
     local accScale = 0.65 + (acc - 1) / 99 * 0.80
     local window = (0.145
-        + ping * 0.90
-        + frameTime * 1.5
-        + math.clamp((speed - 80) / 3000, 0, 0.04)) * accScale
+        + ping * 1.02
+        + frameTime * 1.6
+        + math.clamp((speed - 80) / 2400, 0, 0.095)) * accScale
     if keypress then
         window = window + frameTime * 1.5 + 0.018
     end
     local emergency = (11.0
-        + speed * (ping * 0.35 + frameTime * 1.5)
-        + math.clamp(speed * 0.024, 0, 13)) * (0.82 + 0.36 * acc / 100)
+        + speed * (ping * 0.58 + frameTime * 1.8)
+        + math.clamp(speed * 0.032, 0, 38)) * (0.82 + 0.36 * acc / 100)
     if keypress then
         emergency = emergency + speed * (frameTime * 1.5 + 0.015)
     end
@@ -8223,17 +8300,18 @@ function Engine.TimeToImpact(ballPos, ballVel, rootPos, rootVel, ballAccel, turn
 
     local minClosing
     if moveTowards > 4 then
-        minClosing = (align < 0.45) and (speed * 0.45) or (speed * 0.80 + moveTowards * 0.60)
+        minClosing = (align < 0.55) and (speed * math.clamp(align * 0.85, 0.24, 0.50)) or (speed * 0.80 + moveTowards * 0.60)
     elseif awaySpeed > 2 and align >= 0.22 then
-        minClosing = speed * 0.62
+        minClosing = speed * math.clamp(align * 0.85, 0.25, 0.62)
     else
-        minClosing = (align < 0.45) and (speed * 0.40) or (speed * 0.72)
+        minClosing = (align < 0.65) and (speed * math.clamp(align * 0.90, 0.22, 0.58)) or (speed * 0.72)
     end
-    if turnRate and turnRate > 2.2 and align < 0.85 then
-        minClosing = minClosing * 0.78
+    if turnRate and turnRate > 1.8 and align < 0.88 then
+        minClosing = minClosing * 0.75
     end
     closing = math.max(closing, minClosing, 1)
-    return distance / closing, distance, align, awaySpeed, moveTowards
+    local arcFactor = 1 + math.clamp(1 - math.max(align, 0), 0, 1) * 0.65
+    return (distance * arcFactor) / closing, distance, align, awaySpeed, moveTowards
 end
 
 Hub.Engine = Engine
@@ -9218,11 +9296,32 @@ function Hub:IsCurvedAway(ball, ballPos, ballVel, rootPos, curveThresh, emergenc
     local dirNow = ballVel / speed
     local toDir = toPlayer / dist
     local dot = dirNow:Dot(toDir)
+    local heightDiff = ballPos.Y - rootPos.Y
+    local proj = toPlayer:Dot(dirNow)
+    local perp = proj > 0 and (toPlayer - dirNow * proj).Magnitude or dist
 
-    if dist <= math.max(emergencyDist or 16, 14) and dot > -0.15 then
+    -- Point-blank safety: only bypass curve checks unconditionally when truly right on top of the player
+    if dist <= 12.5 and dot > -0.15 then
         return false
     end
-    if awaySpeed and awaySpeed > 3 and dist <= math.max((emergencyDist or 16) * 1.15, 18) and dot > 0.12 then
+    -- High overhead arc: wait while ball is still rising/flat overhead or diving wide
+    if heightDiff > 7 and dist > 13 then
+        if ballVel.Y > -4 and dot < 0.72 then
+            return true
+        end
+        if heightDiff > 9 and dot < 0.62 and perp > 8.5 then
+            return true
+        end
+    end
+    -- Sideways curve: ball is still arcing to the side (miss distance too wide and not aligned yet)
+    if dist > 13 and dot < 0.58 and perp > 10 then
+        return true
+    end
+
+    if dist <= math.max(emergencyDist or 16, 14) and dot >= 0.50 and perp <= 10 then
+        return false
+    end
+    if awaySpeed and awaySpeed > 3 and dist <= math.max((emergencyDist or 16) * 1.15, 18) and dot >= 0.42 and perp <= 11 then
         return false
     end
 
@@ -9239,26 +9338,23 @@ function Hub:IsCurvedAway(ball, ballPos, ballVel, rootPos, curveThresh, emergenc
     end
 
     if dot < -0.10 then return true end
-    if speed >= 180 and dot > 0 then
-        local proj = toPlayer:Dot(dirNow)
-        if proj > 0 and proj <= speed * 0.25 then
-            local perp = (toPlayer - dirNow * proj).Magnitude
-            if perp <= 11 then return false end
+    if speed >= 180 and dot >= 0.45 then
+        local maxProj = speed * (speed >= 300 and 0.36 or 0.25)
+        local maxPerp = speed >= 300 and 12 or 10
+        if proj > 0 and proj <= maxProj and perp <= maxPerp then
+            return false
         end
     end
     -- Steep upward launch: wait until the ball arcs back toward the player instead of parrying on takeoff
-    if dirNow.Y > 0.42 and dist > math.max(emergencyDist or 14, 14) and dot < 0.55 then
+    if dirNow.Y > 0.38 and dist > 13 and dot < 0.62 then
         return true
     end
-    -- Fast overhead descent: allow parry once descending toward the player
-    local descendingOverhead = speed >= 140 and (ballPos.Y - rootPos.Y) > 6 and ballVel.Y <= 15
-    if descendingOverhead and (dot > 0.28 or dist <= math.max((emergencyDist or 16) * 1.30, 22)) then
+    -- Fast overhead descent: allow parry once actually diving straight down at the player
+    local descendingOverhead = speed >= 140 and heightDiff > 6 and ballVel.Y <= -6
+    if descendingOverhead and dot >= 0.55 and perp <= 9.5 then
         return false
     end
-    if (ballPos.Y - rootPos.Y) > 10 and ballVel.Y < 0 and dot < 0.68 and dist > math.max((emergencyDist or 14) * 0.78, 13) then
-        return true
-    end
-    if prevDir and math.clamp(prevDir:Dot(dirNow), -1, 1) < 0.95 and dot < (curveThresh + 0.12) then
+    if prevDir and math.clamp(prevDir:Dot(dirNow), -1, 1) < 0.95 and dot < (curveThresh + 0.18) then
         return true
     end
     return dot < curveThresh
@@ -9838,9 +9934,9 @@ function Hub:StartSofLoop(isMine, counter, initialNum)
                 end
             end
 
-            local stopAt = isMine and (isFast and 34 or 33) or 35
+            local stopAt = isMine and 34 or 35
             if num and num >= stopAt then
-                if isMine and isFast and num == 34 then stoppedAt34 = true end
+                if isMine then stoppedAt34 = true end
                 break
             end
 
@@ -9870,11 +9966,14 @@ function Hub:StartSofLoop(isMine, counter, initialNum)
             if shouldHit then
                 if num ~= nil then lastNum = num end
                 lastHitAt = nowTick
-                if self.Parry and self.Parry.ResetCoreDebounce then
-                    pcall(function() self.Parry:ResetCoreDebounce() end)
+                local burstCount = (isFast and (num or 0) < 33) and 2 or 1
+                for _ = 1, burstCount do
+                    if self.Parry and self.Parry.ResetCoreDebounce then
+                        pcall(function() self.Parry:ResetCoreDebounce() end)
+                    end
+                    self:DoParry(pos, true)
+                    hits = hits + 1
                 end
-                self:DoParry(pos, true)
-                hits = hits + 1
             end
 
             if isAccurate and not isMine then
@@ -9885,12 +9984,19 @@ function Hub:StartSofLoop(isMine, counter, initialNum)
         end
 
         if stoppedAt34 and S.SofRunning and S.SofToken == token then
-            task.wait(0.12)
+            task.wait(isAccurate and 0.08 or 0.10)
             if S.SofRunning and S.SofToken == token then
                 local char = lp and lp.Character
                 local aliveFolder = ws:FindFirstChild("Alive")
                 local hum = char and char:FindFirstChildOfClass("Humanoid")
-                if char and aliveFolder and char:IsDescendantOf(aliveFolder) and hum and hum.Health > 0 then
+                local cStill = S.SofCounterRef and S.SofCounterRef.Parent ~= nil
+                local curNum = S.SofComboNum or 0
+                if cStill then
+                    local lbl = S.SofCounterRef:FindFirstChild("TextLabel") or S.SofCounterRef:FindFirstChildWhichIsA("TextLabel", true)
+                    local parsed = lbl and tonumber(tostring(lbl.Text or ""):match("%d+"))
+                    if parsed and parsed > curNum then curNum = parsed end
+                end
+                if cStill and curNum == 34 and char and aliveFolder and char:IsDescendantOf(aliveFolder) and hum and hum.Health > 0 then
                     local hrp = char:FindFirstChild("HumanoidRootPart")
                     local activeBall = hrp and self:GetActiveBall(true, hrp.Position, lp.Name) or nil
                     local pos = (activeBall and getBallPos(activeBall))
@@ -9900,6 +10006,15 @@ function Hub:StartSofLoop(isMine, counter, initialNum)
                         pcall(function() self.Parry:ResetCoreDebounce() end)
                     end
                     self:DoParry(pos, true)
+                end
+                -- Wait for ComboCounter / FuryCatch to clear so FinishSof resets ball state right as the final ball launches
+                local waitEnd = os.clock() + 0.28
+                while S.SofRunning and S.SofToken == token and os.clock() < waitEnd do
+                    local cNow = S.SofCounterRef and S.SofCounterRef.Parent ~= nil
+                    local chNow = lp and lp.Character
+                    local fcNow = chNow and chNow:GetAttribute("FuryCatch") == true
+                    if (not cNow) and (not fcNow) then break end
+                    self.Services.RunService.Heartbeat:Wait()
                 end
             end
         end
@@ -10269,7 +10384,10 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
     local singBurst = singularityActive and (speed > 135 or ballTeleported or (now - (S.LastFlipTick or 0)) < 0.25)
     local aeroBurst = aeroActive and (ballVel.Y <= -5 or radVel >= 65 or speed >= 170)
     local fastCounter = postSof or postInf or phantomActive or singBurst or aeroBurst or enemyDribble or reversalRush
-    if postSof or postInf then
+    if postSof then
+        window = window * 1.32
+        emergency = math.max(emergency * 1.30, 22)
+    elseif postInf then
         window = window * 1.25
         emergency = emergency * 1.25
     elseif phantomActive or singBurst then
@@ -10329,15 +10447,20 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
     end
     local closeRange = (distance <= emergency) or (tti <= window * 0.65)
     local freshRetarget = st.retargeted == true
-    local minGlobalCd = (freshRetarget or closeRange) and 0.02 or (speed > 350 and 0.025 or (speed > 180 and 0.035 or (speed > 110 and 0.05 or 0.07)))
-    local minBallCd = (freshRetarget or closeRange) and 0.03 or (speed > 350 and 0.06 or (speed > 180 and 0.09 or (speed > 110 and 0.13 or 0.17)))
+    local justRetargeted = (now - (st.retargetedAt or 0)) <= 0.18
+    local directTTI = distance / math.max(speed, 45)
+    local suddenCloseRedirect = justRetargeted
+        and (distance <= math.max(emergency * 1.35, 26) or directTTI <= window * 1.10)
+    local ultraFast = speed >= 300 and ((align or 0) >= 0.58 or distance <= 13)
+    local minGlobalCd = (freshRetarget or closeRange or suddenCloseRedirect or ultraFast) and 0.02 or (speed > 350 and 0.025 or (speed > 180 and 0.035 or (speed > 110 and 0.05 or 0.07)))
+    local minBallCd = (freshRetarget or closeRange or suddenCloseRedirect or ultraFast) and 0.03 or (speed > 350 and 0.06 or (speed > 180 and 0.09 or (speed > 110 and 0.13 or 0.17)))
     local dtLastParry = now - (st.lastParry or 0)
     local dtGlobalParry = now - (S.LastParryTime or 0)
-    local antiDoubleGap = (freshRetarget or closeRange)
+    local antiDoubleGap = (freshRetarget or closeRange or suddenCloseRedirect or ultraFast)
         and (dtLastParry >= 0.025 and dtGlobalParry >= 0.02)
         or (dtLastParry >= 0.055 and dtGlobalParry >= 0.04)
     local canAttempt = not st.parried
-        and (postSof or (antiDoubleGap and (fastCounter or isDribbleRebound or (dtGlobalParry >= minGlobalCd and dtLastParry >= minBallCd))))
+        and (postSof or suddenCloseRedirect or (antiDoubleGap and (fastCounter or ultraFast or isDribbleRebound or (dtGlobalParry >= minGlobalCd and dtLastParry >= minBallCd))))
     if (myDribble or enemyDribble) and (not isDribbleRebound) and (dtLastParry < 0.12 or dtGlobalParry < 0.08) then
         canAttempt = false
     end
@@ -10348,15 +10471,17 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
         canAttempt = false
     end
     local myTsunamiReturn = myTsunami and radVel > 20 and (align or 0) >= 0.45
-    local curvedAway = (not fastCounter) and (not myDribble) and (not myTsunamiReturn) and not (titanActive and distance <= (titanRad + 2))
+    local curvedAway = (not fastCounter) and (not suddenCloseRedirect) and (not ultraFast) and (not myDribble) and (not myTsunamiReturn) and not (titanActive and distance <= (titanRad + 2))
         and self:IsCurvedAway(ball, ballPos, ballVel, root.Position, curveThresh, emergency, ping, S.FrameSmooth, awaySpeed)
     if not st.parried and not curvedAway and self:TryAutoAbility(now, root, ball, isLobbyBall, ballPos, ballVel, ping, window, emergency, tti, distance) then
         return "ABILITY"
     end
+    local emergencyHit = (distance <= 13) or (distance <= emergency and ((align or 0) >= 0.52 or suddenCloseRedirect or titanActive))
+    local inImpactWindow = (tti <= window) or emergencyHit or (suddenCloseRedirect and directTTI <= window * 1.05)
     if canAttempt
         and not curvedAway
-        and (tti <= window or distance <= emergency) then
-        if (postSof or freshRetarget or closeRange or (dtLastParry >= 0.06 and (fastCounter or myTsunamiReturn or (myDribble and st.dribbleRebound) or titanActive or speed > 140 or (awaySpeed and awaySpeed > 3)))) and self.Parry and self.Parry.ResetCoreDebounce then
+        and inImpactWindow then
+        if (postSof or freshRetarget or closeRange or suddenCloseRedirect or ultraFast or (dtLastParry >= 0.06 and (fastCounter or myTsunamiReturn or (myDribble and st.dribbleRebound) or titanActive or speed > 140 or (awaySpeed and awaySpeed > 3)))) and self.Parry and self.Parry.ResetCoreDebounce then
             pcall(function() self.Parry:ResetCoreDebounce() end)
         end
         local parryFired = self:DoParry(ballPos)
@@ -11263,7 +11388,8 @@ function Hub:StartBladeEngine()
         local function onTargetSignal()
             local nowSig = os.clock()
             local curTgt = getBallTarget(b, LocalPlayer)
-            if curTgt ~= "" and curTgt ~= S.LastTargetName then
+            local targetChanged = (curTgt ~= "" and curTgt ~= S.LastTargetName)
+            if targetChanged then
                 if (nowSig - (S.LastFlipTick or 0)) < 0.65 then
                     S.PrevTargetName2 = S.PrevTargetName1
                     S.PrevTargetName1 = S.LastTargetName
@@ -11290,6 +11416,12 @@ function Hub:StartBladeEngine()
                 st.dribbleMinDist = nil
                 st.token = st.token + 1
             elseif curTgt ~= "" and (T.AutoParry or T.LobbyParry) then
+                if targetChanged and isBallTargetedAtMe(b, LocalPlayer) then
+                    st.retargetedAt = nowSig
+                    st.retargeted = true
+                    st.parried = false
+                    st.token = st.token + 1
+                end
                 safeStepEngine()
             end
         end
