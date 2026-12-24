@@ -1,3 +1,12 @@
+local cloneref = cloneref or function(x) return x end
+local function getService(name)
+    local ok, svc = pcall(function() return game:GetService(name) end)
+    if ok and svc then
+        return cloneref(svc)
+    end
+    return nil
+end
+
 if not game:IsLoaded() then
     game.Loaded:Wait()
 end
@@ -79,20 +88,24 @@ local IconColors = {
 
 local Hub = {
     Services = {
-        Players = game:GetService("Players"),
-        TweenService = game:GetService("TweenService"),
-        RunService = game:GetService("RunService"),
-        UserInputService = game:GetService("UserInputService"),
-        HttpService = game:GetService("HttpService"),
-        ReplicatedStorage = game:GetService("ReplicatedStorage"),
-        Workspace = game:GetService("Workspace"),
-        Lighting = game:GetService("Lighting"),
-        GuiService = game:GetService("GuiService"),
-        ContentProvider = game:GetService("ContentProvider"),
-        TeleportService = game:GetService("TeleportService"),
-        SoundService = game:GetService("SoundService"),
-        Stats = game:GetService("Stats"),
-        CoreGui = (function() local cg; pcall(function() cg = game:GetService("CoreGui") end); return cg end)(),
+        Players = getService("Players"),
+        TweenService = getService("TweenService"),
+        RunService = getService("RunService"),
+        UserInputService = getService("UserInputService"),
+        HttpService = getService("HttpService"),
+        ReplicatedStorage = getService("ReplicatedStorage"),
+        Workspace = getService("Workspace"),
+        Lighting = getService("Lighting"),
+        GuiService = getService("GuiService"),
+        ContentProvider = getService("ContentProvider"),
+        TeleportService = getService("TeleportService"),
+        SoundService = getService("SoundService"),
+        Stats = getService("Stats"),
+        ScriptContext = getService("ScriptContext"),
+        StarterGui = getService("StarterGui"),
+        ReplicatedFirst = getService("ReplicatedFirst"),
+        Debris = getService("Debris"),
+        CoreGui = getService("CoreGui"),
     },
     Config = {
         ActiveTab = "Main",
@@ -848,7 +861,7 @@ function Hub:LoadRemoteImageAsset(rawUrl, genvKey, stateKey, legacyFile)
     local assetOk, assetId = pcall(customFn, tempName)
     if assetOk and type(assetId) == "string" and assetId ~= "" then
         pcall(function()
-            local cp = game:GetService("ContentProvider")
+            local cp = self.Services.ContentProvider or getService("ContentProvider")
             local holder = Instance.new("ImageLabel")
             holder.Image = assetId
             cp:PreloadAsync({ holder })
@@ -1054,7 +1067,7 @@ function Hub:Init()
     end)
     if initPing <= 0 then
         pcall(function()
-            local stats = game:GetService("Stats")
+            local stats = self.Services.Stats or getService("Stats")
             local perf = stats:FindFirstChild("PerformanceStats")
             local pingItem = perf and perf:FindFirstChild("Ping")
             if pingItem then
@@ -1064,7 +1077,7 @@ function Hub:Init()
     end
     if initPing <= 0 then
         pcall(function()
-            local stats = game:GetService("Stats")
+            local stats = self.Services.Stats or getService("Stats")
             local net = stats:FindFirstChild("Network")
             local ssi = net and net:FindFirstChild("ServerStatsItem")
             local dp = ssi and ssi:FindFirstChild("Data Ping")
@@ -4191,7 +4204,8 @@ function Hub:Notify(title, message)
     end
     task.spawn(function()
         pcall(function()
-            game:GetService("StarterGui"):SetCore("SendNotification", { Title = title, Text = message, Duration = 4 })
+            local sg = self.Services.StarterGui or getService("StarterGui")
+            if sg then sg:SetCore("SendNotification", { Title = title, Text = message, Duration = 4 }) end
         end)
     end)
 end
@@ -4429,6 +4443,15 @@ function Hub:Unload()
         pcall(function() self.State.EspFolder:Destroy() end)
         self.State.EspFolder = nil
     end
+    if self.State.MyBoothTracerConn then
+        pcall(function() self.State.MyBoothTracerConn:Disconnect() end)
+        self.State.MyBoothTracerConn = nil
+    end
+    if self.State.MyBoothTracerHolder then
+        pcall(function() self.State.MyBoothTracerHolder:Destroy() end)
+        self.State.MyBoothTracerHolder = nil
+    end
+    self.State.MyBoothTracerTarget = nil
     if self.State.MyBoothBeam then
         pcall(function() self.State.MyBoothBeam:Destroy() end)
         self.State.MyBoothBeam = nil
@@ -4520,10 +4543,39 @@ function Hub:TriggerRejoin(reason)
     end
 end
 
+function Hub:SetupErrorShield()
+    if not getconnections then return end
+    local sc = self.Services.ScriptContext
+    if not sc then return end
+    local ok, conns = pcall(getconnections, sc.Error)
+    if not ok or type(conns) ~= "table" then return end
+    for _, conn in ipairs(conns) do
+        pcall(function()
+            local fn = conn.Function
+            local info = fn and debug.getinfo(fn)
+            local src = info and info.source or ""
+            if src:find("GameAnalytics", 1, true) then
+                conn:Disable()
+            end
+        end)
+    end
+end
+
 function Hub:SetupKickWatcher()
+    local function logKick(source, msg)
+        local text = "[" .. tostring(source) .. "] " .. tostring(msg)
+        warn("[Dynamic Hub] Kick/Disconnect: " .. text)
+        pcall(function()
+            if writefile then
+                writefile("trade_plaza_last_kick.txt", text)
+            end
+        end)
+    end
+
     local errConn = self.Services.GuiService.ErrorMessageChanged:Connect(function(msg)
-        if not self.Config.AutoRejoinOnKick then return end
         if not msg or msg == "" then return end
+        logKick("GuiService", msg)
+        if not self.Config.AutoRejoinOnKick then return end
         local lower = msg:lower()
         if lower:find("teleport failed") then return end
         if lower:find("kick") or lower:find("disconnect") or lower:find("lost connection") or lower:find("idle") or lower:find("267") or lower:find("268") or lower:find("277") then
@@ -4531,6 +4583,27 @@ function Hub:SetupKickWatcher()
         end
     end)
     table.insert(self.State.Connections, errConn)
+
+    pcall(function()
+        local promptGui = self.Services.CoreGui and self.Services.CoreGui:FindFirstChild("RobloxPromptGui")
+        local overlay = promptGui and promptGui:FindFirstChild("promptOverlay")
+        if overlay then
+            local pConn = overlay.ChildAdded:Connect(function(child)
+                if child.Name ~= "ErrorPrompt" then return end
+                task.wait(0.15)
+                local parts = {}
+                pcall(function()
+                    for _, d in ipairs(child:GetDescendants()) do
+                        if d:IsA("TextLabel") and d.Text and d.Text ~= "" then
+                            table.insert(parts, d.Text)
+                        end
+                    end
+                end)
+                logKick("ErrorPrompt", table.concat(parts, " | "))
+            end)
+            table.insert(self.State.Connections, pConn)
+        end
+    end)
 end
 
 function Hub:SetupAutoServerHopWatcher()
@@ -4714,43 +4787,79 @@ function Hub:UpdateMyBoothEsp(enabled)
     end
 end
 
--- 3. My Booth Tracer (Beam from player to own booth)
+-- 3. My Booth Tracer (3D Beam hosted in CurrentCamera; never parents instances to HumanoidRootPart or Stands)
 function Hub:UpdateMyBoothTracer(enabled)
-    if self.State.MyBoothBeam then
-        pcall(function() self.State.MyBoothBeam:Destroy() end)
-        self.State.MyBoothBeam = nil
-    end
-    if self.State.MyBoothAtt0 then
-        pcall(function() self.State.MyBoothAtt0:Destroy() end)
-        self.State.MyBoothAtt0 = nil
-    end
-    if self.State.MyBoothAtt1 then
-        pcall(function() self.State.MyBoothAtt1:Destroy() end)
-        self.State.MyBoothAtt1 = nil
+    local function cleanup()
+        if self.State.MyBoothTracerConn then
+            pcall(function() self.State.MyBoothTracerConn:Disconnect() end)
+            self.State.MyBoothTracerConn = nil
+        end
+        if self.State.MyBoothTracerHolder then
+            pcall(function() self.State.MyBoothTracerHolder:Destroy() end)
+            self.State.MyBoothTracerHolder = nil
+        end
+        if self.State.MyBoothBeam then
+            pcall(function() self.State.MyBoothBeam:Destroy() end)
+            self.State.MyBoothBeam = nil
+        end
+        if self.State.MyBoothAtt0 then
+            pcall(function() self.State.MyBoothAtt0:Destroy() end)
+            self.State.MyBoothAtt0 = nil
+        end
+        if self.State.MyBoothAtt1 then
+            pcall(function() self.State.MyBoothAtt1:Destroy() end)
+            self.State.MyBoothAtt1 = nil
+        end
+        self.State.MyBoothTracerTarget = nil
     end
 
-    if not enabled then return end
-
-    local char = LocalPlayer.Character
-    local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    if not hrp then return end
+    if not enabled then
+        cleanup()
+        return
+    end
 
     local hasBooth, myStand = self:HasClaimedBooth()
-    if not hasBooth or not myStand then return end
+    local rootPart = (hasBooth and myStand) and (myStand:FindFirstChild("Root") or myStand:FindFirstChildOfClass("BasePart")) or nil
+    if not rootPart then
+        cleanup()
+        return
+    end
 
-    local rootPart = myStand:FindFirstChild("Root") or myStand:FindFirstChildOfClass("BasePart")
-    if not rootPart then return end
+    self.State.MyBoothTracerTarget = rootPart
+
+    -- Already active and valid: target updated in place
+    if self.State.MyBoothTracerHolder and self.State.MyBoothTracerHolder.Parent and self.State.MyBoothBeam and self.State.MyBoothTracerConn then
+        return
+    end
+
+    cleanup()
+    self.State.MyBoothTracerTarget = rootPart
+
+    local cam = self.Services.Workspace.CurrentCamera
+    if not cam then return end
+
+    local holder = Instance.new("Part")
+    holder.Name = "Hub_BoothTracer_Anchor"
+    holder.Anchored = true
+    holder.CanCollide = false
+    holder.CanTouch = false
+    holder.CanQuery = false
+    holder.CastShadow = false
+    holder.Transparency = 1
+    holder.Size = Vector3.new(0.1, 0.1, 0.1)
+    holder.CFrame = CFrame.new(0, 0, 0)
+    holder.Parent = cam
+    self.State.MyBoothTracerHolder = holder
 
     local att0 = Instance.new("Attachment")
     att0.Name = "Hub_BoothTracer_Att0"
-    att0.Position = Vector3.new(0, -1, 0)
-    att0.Parent = hrp
+    att0.Parent = holder
     self.State.MyBoothAtt0 = att0
 
     local att1 = Instance.new("Attachment")
     att1.Name = "Hub_BoothTracer_Att1"
-    att1.Position = Vector3.new(0, 1, 0)
-    att1.Parent = rootPart
+    att1.WorldPosition = rootPart.Position + Vector3.new(0, 1, 0)
+    att1.Parent = holder
     self.State.MyBoothAtt1 = att1
 
     local beam = Instance.new("Beam")
@@ -4770,8 +4879,29 @@ function Hub:UpdateMyBoothTracer(enabled)
     beam.Width1 = 0.2
     beam.FaceCamera = true
     beam.Segments = 10
-    beam.Parent = hrp
+    beam.Parent = holder
     self.State.MyBoothBeam = beam
+
+    self.State.MyBoothTracerConn = self.Services.RunService.RenderStepped:Connect(function()
+        if self.State.Unloaded or not self.Config.MyBoothTracer then
+            cleanup()
+            return
+        end
+        local target = self.State.MyBoothTracerTarget
+        local char = LocalPlayer.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if not (target and target.Parent and hrp and hrp.Parent) then
+            beam.Enabled = false
+            return
+        end
+        local curCam = self.Services.Workspace.CurrentCamera
+        if curCam and holder.Parent ~= curCam then
+            holder.Parent = curCam
+        end
+        att0.WorldPosition = hrp.Position + Vector3.new(0, -1, 0)
+        att1.WorldPosition = target.Position + Vector3.new(0, 1, 0)
+        beam.Enabled = true
+    end)
 end
 
 -- 4. ESP All Claimed Booths (Dynamic Billboard Owner Names)
@@ -5321,10 +5451,12 @@ function Hub:ApplyFastLoad()
 
         -- 1. Remove native loading screens safely
         pcall(function()
-            game:GetService("ReplicatedFirst"):RemoveDefaultLoadingScreen()
-            local rf = game:GetService("ReplicatedFirst")
-            if rf:FindFirstChild("TeleportUI") then
-                rf.TeleportUI.Enabled = false
+            local rf = self.Services.ReplicatedFirst or getService("ReplicatedFirst")
+            if rf then
+                rf:RemoveDefaultLoadingScreen()
+                if rf:FindFirstChild("TeleportUI") then
+                    rf.TeleportUI.Enabled = false
+                end
             end
         end)
 
@@ -5911,7 +6043,8 @@ function Hub:RefreshWatchPanel(force)
                     sound.Volume = 0.55
                     sound.Parent = self.Services.SoundService
                     sound:Play()
-                    game:GetService("Debris"):AddItem(sound, 3)
+                    local debris = self.Services.Debris or getService("Debris")
+                    if debris then debris:AddItem(sound, 3) end
                 end)
             end
             self.State.WatchPanelPrimed = true
@@ -6904,6 +7037,50 @@ function Hub:LogAutoError(source, text)
     end
 end
 
+local function makeSafeNet(RS)
+    local netContainer = nil
+    pcall(function()
+        local pkgs = RS:FindFirstChild("Packages")
+        local idx = pkgs and pkgs:FindFirstChild("_Index")
+        if idx then
+            local exact = idx:FindFirstChild("sleitnick_net@0.1.0")
+            if exact and exact:FindFirstChild("net") then
+                netContainer = exact.net
+            else
+                for _, child in ipairs(idx:GetChildren()) do
+                    if child.Name:find("sleitnick_net", 1, true) and child:FindFirstChild("net") then
+                        netContainer = child.net
+                        break
+                    end
+                end
+            end
+        end
+    end)
+
+    local function findRemote(prefix, name)
+        if not netContainer then return nil end
+        return netContainer:FindFirstChild(prefix .. tostring(name))
+            or netContainer:WaitForChild(prefix .. tostring(name), 5)
+    end
+
+    return {
+        Connect = function(_, name, callback)
+            local re = findRemote("RE/", name)
+            if not (re and re:IsA("RemoteEvent")) then
+                error("RemoteEvent not found: RE/" .. tostring(name))
+            end
+            return re.OnClientEvent:Connect(callback)
+        end,
+        Invoke = function(_, name, ...)
+            local rf = findRemote("RF/", name)
+            if not (rf and rf:IsA("RemoteFunction")) then
+                error("RemoteFunction not found: RF/" .. tostring(name))
+            end
+            return rf:InvokeServer(...)
+        end,
+    }
+end
+
 function Hub:GetTradeModules()
     if self.State.TradeModules then return self.State.TradeModules end
     local RS = self.Services.ReplicatedStorage
@@ -6914,7 +7091,7 @@ function Hub:GetTradeModules()
             Replion = require(RS.Packages.Replion).Client,
             ItemInfo = require(RS.Shared.ItemInfo),
             TradeInfo = require(RS.Shared.Trading.TradeInfo),
-            Net = require(RS.Packages.Net),
+            Net = makeSafeNet(RS),
         }
     end)
     if not ok or type(res) ~= "table" then
@@ -10314,6 +10491,7 @@ function Hub:SetupWatermarkUpdater()
 end
 
 function Hub:StartTradeEngine()
+    self:SetupErrorShield()
     self:SetupHubDispatcher()
     self:SetupKickWatcher()
     self:SetupEspUpdater()
@@ -10349,21 +10527,6 @@ function Hub:StartTradeEngine()
             if ml:FindFirstChild("ItemPreview") then ml.ItemPreview.Visible = false end
             if ml:FindFirstChild("ItemsList") then ml.ItemsList.Visible = true end
             if ml:FindFirstChild("RapChart") then ml.RapChart.Visible = false end
-        end
-    end)
-
-    -- Ensure character joints and sword are reset
-    pcall(function()
-        local char = LocalPlayer.Character
-        if char then
-            local torso = char:FindFirstChild("Torso")
-            if torso and torso:FindFirstChild("Motor6D") then
-                torso.Motor6D.Enabled = true
-            end
-            for _, d in ipairs(char:GetDescendants()) do
-                if d.Name == "Adjustment6D" then d:Destroy() end
-                if d:IsA("Trail") then d.Enabled = false end
-            end
         end
     end)
 
