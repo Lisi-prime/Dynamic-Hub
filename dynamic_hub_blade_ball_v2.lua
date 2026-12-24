@@ -82,6 +82,7 @@ local Hub = {
             SingularityCounter = true,
             PhantomCounter = true,
             AeroCounter = true,
+            TsunamiDetect = true,
             DribbleDetect = true,
             DribbleCounter = true,
             TitanDetect = true,
@@ -1912,7 +1913,7 @@ function Hub:Init()
                         local matched = false
                         local matchedSub = nil
                         local tabAliases = {
-                            Combat   = "auto parry lobby parry accuracy remote keypress method curve mode auto spam manual spam bind cooldown singularity phantom slashes aerodynamic tornado dribble titan",
+                            Combat   = "auto parry lobby parry accuracy remote keypress method curve mode auto spam manual spam bind cooldown singularity phantom slashes aerodynamic tornado tsunami dribble titan",
                             Visuals  = "no explosion parry fx fps boost visualizer highlight ability esp self chams forcefield flat chromatic rainbow custom sky skybox shaders lighting rtx",
                             Misc     = "staff admin detector server hop daily playtime battlepass pass claim all quest friend friends invite rewards grab spin wheel sword explosion premium crate open",
                             Settings = "configs autoload keybinds watermark sounds menu",
@@ -3000,6 +3001,7 @@ local BindableFeatures = {
     ["SingularityCounter"] = true,
     ["PhantomCounter"] = true,
     ["AeroCounter"] = true,
+    ["TsunamiDetect"] = true,
     ["DribbleDetect"] = true,
     ["DribbleCounter"] = true,
     ["TitanDetect"] = true,
@@ -6854,9 +6856,78 @@ function Hub:UpdateSelfChams()
     end
 end
 
+function Hub:SuppressSkyClouds(enable)
+    local S = self.Sky
+    local ws = self.Services.Workspace
+    local terrain = ws and ws.Terrain
+    S.CloudConns = S.CloudConns or {}
+    for _, c in ipairs(S.CloudConns) do pcall(function() c:Disconnect() end) end
+    table.clear(S.CloudConns)
+
+    if enable then
+        S.SavedClouds = S.SavedClouds or {}
+        local function hideCloud(cld)
+            if not (cld and cld:IsA("Clouds")) then return end
+            if not S.SavedClouds[cld] then
+                S.SavedClouds[cld] = { Enabled = cld.Enabled, Cover = cld.Cover, Density = cld.Density }
+            end
+            pcall(function()
+                cld.Enabled = false
+                cld.Cover = 0
+                cld.Density = 0
+            end)
+            table.insert(S.CloudConns, cld:GetPropertyChangedSignal("Enabled"):Connect(function()
+                if self.Config.Toggles.CustomSky and cld.Enabled then
+                    pcall(function() cld.Enabled = false; cld.Cover = 0; cld.Density = 0 end)
+                end
+            end))
+            table.insert(S.CloudConns, cld:GetPropertyChangedSignal("Cover"):Connect(function()
+                if self.Config.Toggles.CustomSky and cld.Cover > 0 then
+                    pcall(function() cld.Enabled = false; cld.Cover = 0; cld.Density = 0 end)
+                end
+            end))
+        end
+        if terrain then
+            for _, ch in ipairs(terrain:GetChildren()) do
+                if ch:IsA("Clouds") then hideCloud(ch) end
+            end
+            table.insert(S.CloudConns, terrain.ChildAdded:Connect(function(ch)
+                if self.Config.Toggles.CustomSky and ch:IsA("Clouds") then
+                    hideCloud(ch)
+                end
+            end))
+        end
+        local fakeSky = ws:FindFirstChild("FakeSky")
+        if fakeSky and not S.SavedFakeSky then
+            S.SavedFakeSky = fakeSky
+            S.SavedFakeSkyParent = fakeSky.Parent
+            pcall(function() fakeSky.Parent = nil end)
+        end
+    else
+        if S.SavedClouds then
+            for cld, orig in pairs(S.SavedClouds) do
+                if cld and cld.Parent then
+                    pcall(function()
+                        cld.Enabled = orig.Enabled
+                        cld.Cover = orig.Cover
+                        cld.Density = orig.Density
+                    end)
+                end
+            end
+            S.SavedClouds = nil
+        end
+        if S.SavedFakeSky then
+            pcall(function() S.SavedFakeSky.Parent = S.SavedFakeSkyParent or ws end)
+            S.SavedFakeSky = nil
+            S.SavedFakeSkyParent = nil
+        end
+    end
+end
+
 function Hub:ApplySkybox(name)
     local S = self.Sky
     local lighting = self.Services.Lighting
+    self:SuppressSkyClouds(true)
 
     if not S.OriginalSky then
         local existing = lighting:FindFirstChildOfClass("Sky")
@@ -6921,6 +6992,7 @@ end
 
 function Hub:RestoreSkybox()
     local S = self.Sky
+    self:SuppressSkyClouds(false)
     if S.CreatedSky then
         pcall(function() S.CreatedSky:Destroy() end)
         S.CreatedSky = nil
@@ -7099,9 +7171,16 @@ function Hub:ApplyShader(shaderType)
         S.AtmosphereEffect.Haze = d.Atmosphere.Haze
     end
     if S.CloudEffect and d.Clouds then
-        S.CloudEffect.Cover = d.Clouds.Cover
-        S.CloudEffect.Density = d.Clouds.Density
-        S.CloudEffect.Color = d.Clouds.Color
+        if self.Config.Toggles.CustomSky then
+            S.CloudEffect.Enabled = false
+            S.CloudEffect.Cover = 0
+            S.CloudEffect.Density = 0
+        else
+            S.CloudEffect.Enabled = true
+            S.CloudEffect.Cover = d.Clouds.Cover
+            S.CloudEffect.Density = d.Clouds.Density
+            S.CloudEffect.Color = d.Clouds.Color
+        end
     end
 end
 
@@ -7490,6 +7569,11 @@ function Hub:BuildCombatTab(container)
         end
         self:QueueSave()
     end, "AeroCounter", false)
+    self:CreateToggle(sDetect, "Tsunami Detection", self.Config.Toggles.TsunamiDetect, function(v)
+        self.Config.Toggles.TsunamiDetect = v
+        if not v then self.State.MyTsunamiUntil = 0 end
+        self:QueueSave()
+    end, "TsunamiDetect", false)
     self:CreateToggle(sDetect, "Dribble Detection", self.Config.Toggles.DribbleDetect, function(v)
         self.Config.Toggles.DribbleDetect = v
         if not v then
@@ -9618,6 +9702,16 @@ function Hub:IsSlashesOfFuryBlocking(char)
     return false
 end
 
+function Hub:IsMyTsunamiActive(char, now)
+    local S, T = self.State, self.Config.Toggles
+    if not T.TsunamiDetect then return false end
+    if char and char:GetAttribute("TsunamiActive") == true then
+        S.MyTsunamiUntil = math.max(S.MyTsunamiUntil or 0, (now or os.clock()) + 2.6)
+        return true
+    end
+    return (now or os.clock()) < (S.MyTsunamiUntil or 0)
+end
+
 function Hub:IsMyDribbleActive(char, now, ball)
     local S, T = self.State, self.Config.Toggles
     if not T.DribbleDetect then return false end
@@ -10154,6 +10248,7 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
     local aeroTornadoAlive = T.AeroCounter and S.AeroTornadoInst ~= nil and S.AeroTornadoInst.Parent ~= nil
     local aeroActive = T.AeroCounter and (now < (S.AeroUntil or 0) or aeroTornadoAlive or aeroBallVfx)
     local myDribble = self:IsMyDribbleActive(char, now, ball)
+    local myTsunami = self:IsMyTsunamiActive(char, now)
     local radVel = 0
     if distance > 0.001 then
         radVel = ballVel:Dot((root.Position - ballPos) / distance)
@@ -10213,6 +10308,18 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
             st.token = st.token + 1
         end
     end
+    if myTsunami and st.parried then
+        if radVel < -8 or (align or 1) < -0.10 then
+            st.myTsunamiAway = true
+        end
+        local dtParry = now - (st.lastParry or 0)
+        if st.myTsunamiAway and dtParry >= 0.06 and radVel > 8 and (align or 0) >= 0.35 then
+            st.parried = false
+            st.myTsunamiAway = false
+            st.retargeted = true
+            st.token = st.token + 1
+        end
+    end
     local isDribbleRebound = (myDribble or enemyDribble) and st.dribbleRebound == true
     if isDribbleRebound then
         local wMul = speed > 200 and 1.35 or 1.20
@@ -10237,7 +10344,11 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
     if myDribble and ((align or 0) < 0.25 or radVel <= 4) then
         canAttempt = false
     end
-    local curvedAway = (not fastCounter) and (not myDribble) and not (titanActive and distance <= (titanRad + 2))
+    if myTsunami and ((align or 0) < 0.25 or radVel <= 4) then
+        canAttempt = false
+    end
+    local myTsunamiReturn = myTsunami and radVel > 20 and (align or 0) >= 0.45
+    local curvedAway = (not fastCounter) and (not myDribble) and (not myTsunamiReturn) and not (titanActive and distance <= (titanRad + 2))
         and self:IsCurvedAway(ball, ballPos, ballVel, root.Position, curveThresh, emergency, ping, S.FrameSmooth, awaySpeed)
     if not st.parried and not curvedAway and self:TryAutoAbility(now, root, ball, isLobbyBall, ballPos, ballVel, ping, window, emergency, tti, distance) then
         return "ABILITY"
@@ -10245,7 +10356,7 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
     if canAttempt
         and not curvedAway
         and (tti <= window or distance <= emergency) then
-        if (postSof or freshRetarget or closeRange or (dtLastParry >= 0.06 and (fastCounter or (myDribble and st.dribbleRebound) or titanActive or speed > 140 or (awaySpeed and awaySpeed > 3)))) and self.Parry and self.Parry.ResetCoreDebounce then
+        if (postSof or freshRetarget or closeRange or (dtLastParry >= 0.06 and (fastCounter or myTsunamiReturn or (myDribble and st.dribbleRebound) or titanActive or speed > 140 or (awaySpeed and awaySpeed > 3)))) and self.Parry and self.Parry.ResetCoreDebounce then
             pcall(function() self.Parry:ResetCoreDebounce() end)
         end
         local parryFired = self:DoParry(ballPos)
@@ -10259,10 +10370,11 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
         st.retargeted = false
         st.dribbleAway = false
         st.dribbleRebound = false
+        st.myTsunamiAway = false
         st.dribbleMinDist = distance
         st.token = st.token + 1
         local token = st.token
-        local resetDelay = myDribble and 0.75 or (enemyDribble and 0.55 or math.max(window + (ping or 0.08) + 0.35, 0.75))
+        local resetDelay = myTsunami and 0.30 or (myDribble and 0.75 or (enemyDribble and 0.55 or math.max(window + (ping or 0.08) + 0.35, 0.75)))
         task.delay(resetDelay, function()
             if st.token == token then
                 st.parried = false
@@ -10272,6 +10384,9 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
     end
     if myDribble then
         return "DRIBBLE"
+    end
+    if myTsunami then
+        return "TSUNAMI"
     end
     if titanActive then
         return "TITAN"
@@ -11165,12 +11280,13 @@ function Hub:StartBladeEngine()
                 if S.BallAccelCache then S.BallAccelCache[b] = nil end
                 if S.BallTurnCache then S.BallTurnCache[b] = nil end
             end
-            if curTgt ~= "" and not isBallTargetedAtMe(b, LocalPlayer) then
+            if (curTgt ~= "" and not isBallTargetedAtMe(b, LocalPlayer)) or (curTgt == "" and self:IsMyTsunamiActive(LocalPlayer.Character, nowSig)) then
                 S.ParriedCurrentTarget = false
                 st.parried = false
                 st.retargeted = true
                 st.dribbleAway = false
                 st.dribbleRebound = false
+                st.myTsunamiAway = (curTgt == "")
                 st.dribbleMinDist = nil
                 st.token = st.token + 1
             elseif curTgt ~= "" and (T.AutoParry or T.LobbyParry) then
