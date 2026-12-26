@@ -86,6 +86,7 @@ local Hub = {
             PhantomCounter = false,
             AeroCounter = false,
             TsunamiDetect = false,
+            TsunamiCounter = false,
             DribbleDetect = false,
             DribbleCounter = false,
             TitanDetect = false,
@@ -2260,7 +2261,7 @@ function Hub:Init()
             Card_Lobby = "lobby parry training auto spam",
             Card_Spam = "auto spam manual spam key hold toggle no curve",
             Card_Detection = "infinity slashes of fury calamity sof tsunami dribble titan blade detection",
-            Card_Counter = "infinity slashes of fury calamity sof singularity phantom aerodynamic tornado dribble counter",
+            Card_Counter = "infinity slashes of fury calamity sof singularity phantom aerodynamic tornado tsunami dribble counter",
             Card_Effects = "no explosion sword hit parry fx fps boost ball info speed tti status hud",
             Card_SelfChams = "self chams highlight forcefield flat chromatic rainbow color always on top",
             Card_CustomSky = "custom sky skybox clouds purple galaxy anime night",
@@ -3380,6 +3381,7 @@ local BindableFeatures = {
     ["PhantomCounter"] = true,
     ["AeroCounter"] = true,
     ["TsunamiDetect"] = true,
+    ["TsunamiCounter"] = true,
     ["DribbleDetect"] = true,
     ["DribbleCounter"] = true,
     ["TitanDetect"] = true,
@@ -6160,7 +6162,7 @@ function Hub:UpdateTopLeftHUD()
         accent = Color3.fromRGB(245, 85, 110)
     elseif status == "TARGET" or status == "TARGET (LOBBY)" then
         accent = Color3.fromRGB(95, 225, 145)
-    elseif status == "INFINITY" or status == "INFINITY HOLD" or status == "SLASHES OF FURY" or status == "SOF COUNTER" then
+    elseif status == "INFINITY" or status == "INFINITY HOLD" or status == "SLASHES OF FURY" or status == "SOF COUNTER" or status == "TSUNAMI" or status == "TSUNAMI (HOLD)" or status == "TSUNAMI SLOW" or status == "TSUNAMI COUNTER" then
         accent = Color3.fromRGB(90, 195, 255)
     elseif status == "ABILITY" or status == "TITAN" then
         accent = Color3.fromRGB(250, 195, 85)
@@ -6513,54 +6515,56 @@ function Hub:UpdateAutoTune(pingSec, speed, turnRate, closingSpeed, align)
     if not self.Config.Toggles.AutoTune then return end
     local S = self.State
     local now = os.clock()
+    local dtCall = math.clamp(now - (S.TuneLastCallAt or (now - 0.016)), 0.001, 0.12)
+    S.TuneLastCallAt = now
+
     local pingMs = math.clamp((pingSec or 0.08) * 1000, 10, 600)
-    local prev = S.TunePrevPing or pingMs
-    S.TunePrevPing = pingMs
     local dtSample = now - (S.TuneLastSampleAt or 0)
-    if dtSample >= 0.06 then
+    if dtSample >= 0.08 then
+        local prev = S.TunePrevPing or pingMs
+        S.TunePrevPing = pingMs
         S.TuneLastSampleAt = now
         local jitter = math.abs(pingMs - prev)
-        S.TunePingSmooth = S.TunePingSmooth and (S.TunePingSmooth * 0.8 + pingMs * 0.2) or pingMs
-        S.TuneJitter = S.TuneJitter and (S.TuneJitter * 0.8 + jitter * 0.2) or jitter
+        S.TunePingSmooth = S.TunePingSmooth and (S.TunePingSmooth * 0.85 + pingMs * 0.15) or pingMs
+        S.TuneJitter = S.TuneJitter and (S.TuneJitter * 0.85 + jitter * 0.15) or jitter
     end
-    local smoothPing = S.TunePingSmooth or pingMs
     local jitter = S.TuneJitter or 0
     local okPhys, physFps = pcall(function() return self.Services.Workspace:GetRealPhysicsFPS() end)
     local fps = math.clamp((okPhys and type(physFps) == "number" and physFps > 1 and physFps) or S.RealFps or S.FpsSmooth or 60, 15, 240)
     local frameMs = 1000 / fps
-    local netLoad = smoothPing + jitter * 0.7 + math.max(0, frameMs - 16.7) * 0.8
+    -- Engine.ParryParams ALREADY compensates for one-way ping (RTT * 0.52), so AutoTune only reacts to JITTER, low FPS, and high speed!
+    local instability = jitter * 0.45 + math.max(0, frameMs - 16.7) * 0.5
 
     local spd = tonumber(speed) or S.BallSpeed or 0
     local closeSpd = math.max(0, tonumber(closingSpeed) or 0)
     local isCurved = (turnRate ~= nil and turnRate > 2.3 and spd > 35 and spd < 240)
     local method = self.Config.Values.ParryMethod
-    local baseAcc = (method == "Remote v2" and 58) or (method == "Keypress" and 65) or 60
+    local baseAcc = (method == "Remote v2" and 50) or (method == "Keypress" and 56) or 52
 
     local targetAcc = baseAcc
-        + math.clamp((netLoad - 60) * 0.12, -3, 14)
-        + math.clamp((spd - 160) * 0.025, 0, 10)
-        + math.clamp((closeSpd - 150) * 0.012, 0, 5)
-        + math.clamp((S.RecentParries or 0) * 1.0, 0, 4)
-        - (isCurved and math.clamp((turnRate - 2.3) * 2.0, 0, 6) or 0)
-    if align and align > 0.82 and spd > 120 then
-        targetAcc = targetAcc + 1.5
+        + math.clamp(instability * 0.16, 0, 8)
+        + math.clamp((spd - 170) * 0.028, 0, 10)
+        + math.clamp((closeSpd - 180) * 0.012, 0, 4)
+        + math.clamp((S.RecentParries or 0) * 0.8, 0, 3)
+        - (isCurved and math.clamp((turnRate - 2.3) * 1.8, 0, 5) or 0)
+    if align and align > 0.86 and spd > 150 then
+        targetAcc = targetAcc + 1.0
     end
 
-    local targetRange = math.clamp((netLoad - 55) * 0.045 + math.max(0, 55 - fps) * 0.06, 0, 6)
-        + math.clamp(spd / 220, 0, 3.5)
-    if jitter > 25 then targetRange = targetRange + 1.0 end
-    if jitter > 45 then targetRange = targetRange + 1.0 end
-    if closeSpd > 180 then targetRange = targetRange + math.clamp((closeSpd - 180) / 240, 0, 2.0) end
-    if isCurved then targetRange = targetRange + 0.5 end
-    if align and align < 0.45 and spd > 60 then targetRange = targetRange + 0.5 end
-    if method == "Keypress" then targetRange = targetRange + 1.0 end
+    local targetRange = math.clamp(instability * 0.035 + math.max(0, 50 - fps) * 0.04, 0, 2.5)
+        + math.clamp((spd - 120) / 260, 0, 2.0)
+    if jitter > 35 then targetRange = targetRange + 0.5 end
+    if closeSpd > 240 then targetRange = targetRange + math.clamp((closeSpd - 240) / 300, 0, 1.0) end
+    if method == "Keypress" then targetRange = targetRange + 0.5 end
 
-    local alpha = (spd >= 200 or (S.RecentParries or 0) >= 2) and 0.42 or 0.25
+    -- Time-normalized smoothing so 30 FPS and 240 FPS converge at the exact same speed (no spike-slamming at high FPS!)
+    local rate = (spd >= 220 or (S.RecentParries or 0) >= 2) and 6.5 or 3.5
+    local alpha = 1 - math.exp(-dtCall * rate)
     S.TuneAccSmooth = S.TuneAccSmooth and (S.TuneAccSmooth * (1 - alpha) + targetAcc * alpha) or targetAcc
     S.TuneRangeSmooth = S.TuneRangeSmooth and (S.TuneRangeSmooth * (1 - alpha) + targetRange * alpha) or targetRange
 
-    local acc = math.clamp(math.floor(S.TuneAccSmooth + 0.5), 50, 88)
-    local rng = math.clamp(math.floor(S.TuneRangeSmooth + 0.5), 0, 10)
+    local acc = math.clamp(math.floor(S.TuneAccSmooth + 0.5), 45, 76)
+    local rng = math.clamp(math.floor(S.TuneRangeSmooth + 0.5), 0, 5)
     local changed = (acc ~= self.Config.Values.ParryAccuracy) or (rng ~= (self.Config.Values.ParryRange or 0))
     if changed then
         self.Config.Values.ParryAccuracy = acc
@@ -10428,7 +10432,13 @@ function Hub:BuildCombatTab(container)
     })
     self:CreateToggle(sDetect, "Tsunami Detection", self.Config.Toggles.TsunamiDetect, function(v)
         self.Config.Toggles.TsunamiDetect = v
-        if not v then self.State.MyTsunamiUntil = 0 end
+        if not v then
+            self.State.MyTsunamiUntil = 0
+            self.State.MyTsunamiHoldUntil = 0
+            self.State.MyTsunamiCastAt = 0
+            self.State.MyTsunamiWaveInst = nil
+            self.State.MyTsunamiFloodInst = nil
+        end
         self:QueueSave()
     end, "TsunamiDetect", false)
     self:CreateToggle(sDetect, "Dribble Detection", self.Config.Toggles.DribbleDetect, function(v)
@@ -10475,6 +10485,15 @@ function Hub:BuildCombatTab(container)
         end
         self:QueueSave()
     end, "AeroCounter", false)
+    self:CreateToggle(sCounter, "Tsunami Counter", self.Config.Toggles.TsunamiCounter, function(v)
+        self.Config.Toggles.TsunamiCounter = v
+        if not v then
+            self.State.EnemyTsunamiUntil = 0
+            self.State.EnemyTsunamiWaveInst = nil
+            self.State.EnemyTsunamiFloodInst = nil
+        end
+        self:QueueSave()
+    end, "TsunamiCounter", false)
     self:CreateToggle(sCounter, "Dribble Counter", self.Config.Toggles.DribbleCounter, function(v)
         self.Config.Toggles.DribbleCounter = v
         if not v then self.State.DribbleUntil = 0 end
@@ -12896,29 +12915,28 @@ function Engine.ParryParams(speed, ping, frameTime, accuracy, keypress, parryRan
     local acc = math.clamp(tonumber(accuracy) or 50, 1, 100)
     local accNorm = (acc - 1) / 99
     local rangeBonus = math.clamp(tonumber(parryRange) or 0, 0, 10)
-    local frameLead = math.min((frameTime or (1 / 60)) * 1.5, 0.03)
+    local oneWay = math.clamp((ping or 0.08) * 0.52, 0.015, 0.22)
+    local frameLead = math.min((frameTime or (1 / 60)) * 1.1, 0.022)
 
-    local accScale = 0.72 + accNorm * 0.80
-    local baseWin = 0.175
-        + ping * 0.92
-        + frameLead
-        + math.clamp((speed - 100) / 2600, 0, 0.08)
-    local maxSafeWin = 0.40 + ping * 0.92 + frameLead
-    local window = math.min(baseWin * accScale, maxSafeWin) + (rangeBonus / math.max(speed, 50))
+    -- Add one-way latency ONCE outside accScale so higher ping never explodes into early swings!
+    local accScale = 0.80 + accNorm * 0.42
+    local reactWin = (0.145 + math.clamp((speed - 100) / 2800, 0, 0.065)) * accScale
+    local maxSafeWin = 0.31 + oneWay + frameLead
+    local window = math.min(reactWin + oneWay + frameLead, maxSafeWin) + (rangeBonus / math.max(speed, 55))
     if keypress then
-        window = window + frameLead + 0.016
+        window = window + frameLead + 0.014
     end
 
-    local baseDist = 11.5 + accNorm * 14.5 + rangeBonus
-    local velLead = speed * (ping * 0.78 + frameLead) + math.clamp((speed - 105) * 0.034, 0, 28)
-    local rawEmergency = baseDist + velLead * (0.82 + 0.40 * accNorm)
+    local baseDist = 10.5 + accNorm * 8.5 + rangeBonus
+    local velLead = speed * (oneWay * 0.90 + frameLead) + math.clamp((speed - 110) * 0.024, 0, 20)
+    local rawEmergency = baseDist + velLead * (0.85 + 0.22 * accNorm)
     if keypress then
-        rawEmergency = rawEmergency + speed * (frameLead + 0.012)
+        rawEmergency = rawEmergency + speed * (frameLead + 0.010)
     end
-    local maxSafeDist = 9.0 + rangeBonus + math.max(speed, 22) * (0.38 + ping * 0.88)
-    local emergency = (speed < 95) and math.min(rawEmergency, maxSafeDist) or rawEmergency
-    local clashRange = math.clamp(24 + speed * 0.045 + ping * 35, 22, 52)
-    local minSpamSpeed = math.clamp(75 - ping * 80, 45, 95)
+    local maxSafeDist = 10.0 + rangeBonus + math.max(speed, 22) * (0.29 + oneWay * 1.02)
+    local emergency = math.min(rawEmergency, maxSafeDist)
+    local clashRange = math.clamp(24 + speed * 0.045 + oneWay * 45, 22, 52)
+    local minSpamSpeed = math.clamp(75 - oneWay * 100, 45, 95)
     local curveThresh = speed > 180 and 0.14 or 0.22
     return window, emergency, clashRange, minSpamSpeed, curveThresh
 end
@@ -13812,6 +13830,7 @@ end
 
 local function isValidBall(ball)
     if not ball then return false end
+    if ball:GetAttribute("realBall") == false then return false end
     if ball:IsA("BasePart") then
         return ball:GetAttribute("realBall") == true or ball:FindFirstChild("zoomies") ~= nil or ball:FindFirstChild("CollisionWhitelist") ~= nil
     elseif ball:IsA("Model") then
@@ -13831,36 +13850,27 @@ end
 
 local function getBallTarget(ball, lp)
     if not ball then return "" end
-    local cw = ball:FindFirstChild("CollisionWhitelist")
-    if cw and cw:IsA("ObjectValue") and cw.Value then
-        if lp and (cw.Value == lp or cw.Value == lp.Character) then
-            return lp.Name
-        end
-        return cw.Value.Name
-    end
     local attr = ball:GetAttribute("target")
-    if type(attr) == "string" and attr ~= "" then
+    if type(attr) == "string" then
+        if attr == "" then return "" end
         if lp and (attr == lp.Name or attr == lp.DisplayName or attr == tostring(lp.UserId)) then
             return lp.Name
         end
         return attr
+    end
+    local cw = ball:FindFirstChild("CollisionWhitelist")
+    if cw and cw:IsA("ObjectValue") and cw.Value then
+        if lp and (cw.Value == lp or cw.Value == lp.Character or cw.Value.Name == lp.Name) then
+            return lp.Name
+        end
+        return cw.Value.Name
     end
     return ""
 end
 
 local function isBallTargetedAtMe(ball, lp)
     if not (ball and lp) then return false end
-    local cw = ball:FindFirstChild("CollisionWhitelist")
-    if cw and cw:IsA("ObjectValue") and cw.Value then
-        if cw.Value == lp or cw.Value == lp.Character or cw.Value.Name == lp.Name then
-            return true
-        end
-    end
-    local attr = ball:GetAttribute("target")
-    if type(attr) == "string" and attr ~= "" then
-        return attr == lp.Name or attr == lp.DisplayName or attr == tostring(lp.UserId)
-    end
-    return false
+    return getBallTarget(ball, lp) == lp.Name
 end
 
 local function pickBall(folder, rootPos, lp, ballState)
@@ -14071,35 +14081,19 @@ function Hub:GetBallState(ball)
     end
     local st = bs[ball]
     if not st then
-        st = { parried = false, lastParry = 0, token = 0, conns = {} }
+        st = {
+            parried = false,
+            parrying = false,
+            lastParry = 0,
+            confirmedParryAt = 0,
+            leftTargetAfterParry = false,
+            token = 0,
+            conns = {},
+        }
         bs[ball] = st
     end
-    if not st.targetResetHooked and ball then
-        st.targetResetHooked = true
-        local lp = self.Services.Players.LocalPlayer
-        local function reset()
-            local curTgt = getBallTarget(ball, lp)
-            if curTgt ~= "" and not isBallTargetedAtMe(ball, lp) then
-                st.parried = false
-                st.dribbleAway = false
-                st.dribbleRebound = false
-                st.dribbleMinDist = nil
-                st.token = st.token + 1
-            end
-        end
-        local function bindCW(cw)
-            if cw and cw:IsA("ObjectValue") then
-                table.insert(st.conns, cw.Changed:Connect(reset))
-            end
-        end
-        table.insert(st.conns, ball:GetAttributeChangedSignal("target"):Connect(reset))
-        bindCW(ball:FindFirstChild("CollisionWhitelist"))
-        table.insert(st.conns, ball.ChildAdded:Connect(function(ch)
-            if ch.Name == "CollisionWhitelist" then
-                bindCW(ch)
-                reset()
-            end
-        end))
+    if not st.destroyHooked and ball then
+        st.destroyHooked = true
         table.insert(st.conns, ball.Destroying:Once(function()
             for _, c in ipairs(st.conns) do pcall(function() c:Disconnect() end) end
             table.clear(st.conns)
@@ -14446,12 +14440,92 @@ end
 
 function Hub:IsMyTsunamiActive(char, now)
     local S, T = self.State, self.Config.Toggles
-    if not T.TsunamiDetect then return false end
-    if char and char:GetAttribute("TsunamiActive") == true then
-        S.MyTsunamiUntil = math.max(S.MyTsunamiUntil or 0, (now or os.clock()) + 2.6)
-        return true
+    if not T.TsunamiDetect then return false, false end
+    now = now or os.clock()
+    local lp = self.Services.Players.LocalPlayer
+    local isSlow = (lp ~= nil and lp:GetAttribute("TsunamiMode") == "Slow")
+    local recentCast = now < (S.MyTsunamiUntil or 0)
+    local myWaveAlive = (S.MyTsunamiWaveInst ~= nil and S.MyTsunamiWaveInst.Parent ~= nil)
+    local myFloodAlive = (S.MyTsunamiFloodInst ~= nil and S.MyTsunamiFloodInst.Parent ~= nil)
+    local active = recentCast or myWaveAlive or myFloodAlive or (char ~= nil and char:GetAttribute("TsunamiActive") == true)
+    return active, isSlow
+end
+
+function Hub:IsEnemyTsunamiActive(char, ball, now)
+    local S, T = self.State, self.Config.Toggles
+    if not T.TsunamiCounter then return false, false, false, false, 0 end
+    now = now or os.clock()
+    local ws = self.Services.Workspace
+    local root = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart) or nil
+    local myRecentCast = (now - (S.MyTsunamiCastAt or 0)) < 2.2
+    local isDisoriented = (char ~= nil and char:GetAttribute("TsunamiDisoriented") == true)
+    local isPushed = (root ~= nil and root:FindFirstChild("TsunamiPush") ~= nil)
+    if isDisoriented or isPushed then
+        S.EnemyTsunamiUntil = math.max(S.EnemyTsunamiUntil or 0, now + 2.2)
     end
-    return (now or os.clock()) < (S.MyTsunamiUntil or 0)
+
+    local slowRem = 0
+    local ballSlowTagged = false
+    local enemyBallRebound = false
+    if ball then
+        local slowUntil = ball:GetAttribute("TsunamiPassiveSlowUntil")
+        if type(slowUntil) == "number" then
+            slowRem = math.max(0, slowUntil - ws:GetServerTimeNow())
+        end
+        local st = self.State.BallState and self.State.BallState[ball]
+        if st then
+            if st.tsunamiSlowUntilParry == true and (now - (st.tsunamiSlowAt or 0)) < 8.0 then
+                ballSlowTagged = true
+            end
+            if (now - (st.enemyTsunamiReboundAt or 0)) < 3.5 then
+                enemyBallRebound = true
+            end
+        end
+    end
+
+    local enemyWaveAlive = (S.EnemyTsunamiWaveInst ~= nil and S.EnemyTsunamiWaveInst.Parent ~= nil)
+    local enemyFloodAlive = (S.EnemyTsunamiFloodInst ~= nil and S.EnemyTsunamiFloodInst.Parent ~= nil)
+    if not (enemyWaveAlive or enemyFloodAlive) then
+        local rt = ws:FindFirstChild("Runtime")
+        if rt then
+            local wave = rt:FindFirstChild("TsunamiWave")
+            if wave and wave ~= S.MyTsunamiWaveInst and not myRecentCast then
+                enemyWaveAlive = true
+                S.EnemyTsunamiWaveInst = wave
+            end
+            local flood = rt:FindFirstChild("TsunamiFloodedArea")
+            if flood and flood ~= S.MyTsunamiFloodInst and not myRecentCast then
+                enemyFloodAlive = true
+                S.EnemyTsunamiFloodInst = flood
+            end
+        end
+    end
+
+    local enemyCasterLive = false
+    local alive = ws:FindFirstChild("Alive")
+    if alive then
+        S.EnemyTsunamiUsesMap = S.EnemyTsunamiUsesMap or setmetatable({}, { __mode = "k" })
+        for _, model in ipairs(alive:GetChildren()) do
+            if model ~= char then
+                local uses = tonumber(model:GetAttribute("TsunamiUses")) or 0
+                local prevUses = S.EnemyTsunamiUsesMap[model]
+                if prevUses ~= nil and uses > prevUses then
+                    enemyCasterLive = true
+                    S.EnemyTsunamiUntil = math.max(S.EnemyTsunamiUntil or 0, now + 3.5)
+                end
+                S.EnemyTsunamiUsesMap[model] = uses
+                if model:GetAttribute("TsunamiActive") == true then
+                    enemyCasterLive = true
+                    S.EnemyTsunamiUntil = math.max(S.EnemyTsunamiUntil or 0, now + 1.8)
+                end
+            end
+        end
+    end
+
+    local hasWave = enemyWaveAlive or enemyCasterLive or enemyBallRebound
+    local enemySlowActive = (slowRem > 0 or ballSlowTagged) and not (myRecentCast and not enemyFloodAlive and not enemyCasterLive and now >= (S.EnemyTsunamiUntil or 0))
+    local active = isDisoriented or isPushed or hasWave or enemyFloodAlive or enemySlowActive or (now < (S.EnemyTsunamiUntil or 0))
+    return active, isDisoriented, isPushed, hasWave, enemySlowActive and (slowRem > 0 and slowRem or 1.0) or 0
 end
 
 function Hub:IsMyDribbleActive(char, now, ball)
@@ -14690,6 +14764,14 @@ function Hub:ResetBallState()
     S.RecentParries = 0
     S.InfinityBall = false
     S.SofRunning = false
+    S.MyTsunamiUntil = 0
+    S.MyTsunamiHoldUntil = 0
+    S.MyTsunamiCastAt = 0
+    S.EnemyTsunamiUntil = 0
+    S.MyTsunamiWaveInst = nil
+    S.MyTsunamiFloodInst = nil
+    S.EnemyTsunamiWaveInst = nil
+    S.EnemyTsunamiFloodInst = nil
     table.clear(S.BallPrevPos)
     if S.BallPrevVel then table.clear(S.BallPrevVel) end
     table.clear(S.BallPrevVelDir)
@@ -14767,6 +14849,10 @@ function Hub:StepAutoSpam(now, root, ball, isLobbyBall, ballPos, ballVel, ping)
     if self:IsMyDribbleActive(char, now, ball) then
         return false
     end
+    local stTsSpam = self.State.BallState and self.State.BallState[ball]
+    if stTsSpam and stTsSpam.myTsunamiWallRebound and getBallTarget(ball, lp) == "" then
+        return false
+    end
     local dribbleSpam = T.DribbleCounter and (now < (S.DribbleUntil or 0) or ball:GetAttribute("DribbleActive") == true)
     if dribbleSpam and not targeted then
         return false
@@ -14784,12 +14870,41 @@ function Hub:StepAutoSpam(now, root, ball, isLobbyBall, ballPos, ballVel, ping)
         return false
     end
 
+    -- Require real clash exchanges (not two normal parries while standing near a bystander)
+    local recentClash = (now - (S.LastClashTick or 0)) <= 0.45 and (S.ClashHits or 0) >= 2
+    local rapidFlips = (now - (S.LastFlipTick or 0)) <= 0.45 and (S.TargetFlipCount or 0) >= 2
+    if not (recentClash or rapidFlips) then
+        return false
+    end
+
+    -- Ball must be targeted at us or the close enemy we are clashing with (not flying to a 3rd player)
+    local curTargetName = getBallTarget(ball, lp)
+    local enemyName = enemy.Parent and enemy.Parent.Name or ""
+    if curTargetName ~= "" and not targeted and curTargetName ~= enemyName then
+        return false
+    end
+    if not targeted and enemyDist > math.min(reach, 26) then
+        return false
+    end
+
+    -- Rate-limit spam and prevent an instant double-hit right after a normal Auto Parry swing
+    local sinceSpam = now - (S.LastSpamTime or 0)
+    if sinceSpam < 0.018 then return true end
+    if sinceSpam > 0.25 and (now - (S.LastParryTime or 0)) < 0.055 then
+        return false
+    end
+
     if self.Parry and self.Parry.ResetCoreDebounce then
         pcall(function() self.Parry:ResetCoreDebounce() end)
     end
     S.LastSpamTime = now
-    self:DoParry(ballPos, true)
-    return true
+    local fired = self:DoParry(ballPos, true)
+    if fired and targeted then
+        local stSpam = self:GetBallState(ball)
+        stSpam.lastParry = now
+        stSpam.parried = true
+    end
+    return fired
 end
 
 function Hub:IsParryOnCooldown(ping)
@@ -14935,18 +15050,27 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
         ballPos, ballVel, root.Position, root.AssemblyLinearVelocity, ballAccel, turnRate, moveVec
     )
     local speed = ballVel.Magnitude
-    if awaySpeed and awaySpeed > 4 and (align or 1) > 0.22 then
+    local pingSafe = math.clamp(tonumber(ping) or 0.08, 0.02, 0.40)
+    local st = self:GetBallState(ball)
+    local slowUntilAttr = ball:GetAttribute("TsunamiPassiveSlowUntil")
+    local ballSlowRem = (type(slowUntilAttr) == "number") and math.max(0, slowUntilAttr - self.Services.Workspace:GetServerTimeNow()) or 0
+    local slowByWave = (st.tsunamiSlowUntilParry == true) and (now - (st.tsunamiSlowAt or 0)) < 8.0
+    local ballSlowCrawl = ((ballSlowRem > (pingSafe + 0.12)) or slowByWave) and speed < 62 and distance > 14
+    local tsunamiPush = root:FindFirstChild("TsunamiPush")
+    local pushedAway = tsunamiPush ~= nil and (awaySpeed or 0) > 18
+
+    if awaySpeed and awaySpeed > 4 and (align or 1) > 0.22 and not ballSlowCrawl and not pushedAway then
         S.FleeUntil = now + 0.75
     end
-    local reversalRush = (now < (S.FleeUntil or 0)) and ((moveTowards or 0) > 3 or (awaySpeed or 0) < 2)
+    local reversalRush = (not ballSlowCrawl) and (not pushedAway) and (now < (S.FleeUntil or 0)) and ((moveTowards or 0) > 3 or (awaySpeed or 0) < 2)
     if reversalRush then
         local rushSpeed = math.max(moveTowards or 0, -(awaySpeed or 0), 28)
         window = window * 1.32
         emergency = emergency + math.clamp(rushSpeed * ((ping or 0.08) + 0.10), 5, 11)
-    elseif (moveTowards or 0) > 6 and (align or 1) >= 0.25 then
+    elseif (moveTowards or 0) > 6 and (align or 1) >= 0.25 and not ballSlowCrawl then
         window = window * 1.12
         emergency = emergency + math.clamp(moveTowards * ((ping or 0.08) + 0.05), 3, 7)
-    elseif awaySpeed and awaySpeed > 3 and (align or 1) >= 0.25 then
+    elseif awaySpeed and awaySpeed > 3 and (align or 1) >= 0.25 and not ballSlowCrawl and not pushedAway then
         window = window * 1.12
         emergency = emergency + math.clamp(awaySpeed * ((ping or 0.08) * 1.10 + 0.08), 3, 9)
     end
@@ -14974,7 +15098,8 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
     local aeroTornadoAlive = T.AeroCounter and S.AeroTornadoInst ~= nil and S.AeroTornadoInst.Parent ~= nil
     local aeroActive = T.AeroCounter and (now < (S.AeroUntil or 0) or aeroTornadoAlive or aeroBallVfx)
     local myDribble = self:IsMyDribbleActive(char, now, ball)
-    local myTsunami = self:IsMyTsunamiActive(char, now)
+    local myTsunami, myTsunamiSlowMode = self:IsMyTsunamiActive(char, now)
+    local enemyTsunami, enemyTsunamiDisoriented, enemyTsunamiPushed, enemyTsunamiWave, enemySlowRem = self:IsEnemyTsunamiActive(char, ball, now)
     local radVel = 0
     if distance > 0.001 then
         radVel = ballVel:Dot((root.Position - ballPos) / distance)
@@ -14994,7 +15119,12 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
     local ballTeleported = (phantomActive or singularityActive) and (now - (S.BallTeleportAt or 0)) < 0.35
     local singBurst = singularityActive and (speed > 135 or ballTeleported or (now - (S.LastFlipTick or 0)) < 0.25)
     local aeroBurst = aeroActive and (ballVel.Y <= -5 or radVel >= 65 or speed >= 170)
-    local fastCounter = postSof or postInf or phantomActive or singBurst or aeroBurst or enemyDribble or reversalRush
+    local tsunamiSlowSnap = (ballSlowRem > 0 and ballSlowRem <= (pingSafe + 0.14) and radVel > 5)
+    local enemyTsunamiSurge = enemyTsunami and (not ballSlowCrawl) and radVel > 12 and (align or 0) >= 0.20
+        and (enemyTsunamiPushed or enemyTsunamiDisoriented or enemyTsunamiWave or speed >= 115 or radVel >= 80 or tsunamiSlowSnap)
+    local fastCounter = postSof or postInf or phantomActive or singBurst or aeroBurst or enemyDribble
+        or (enemyTsunamiSurge and (enemyTsunamiPushed or enemyTsunamiDisoriented or (radVel >= 55 and (align or 0) >= 0.28)))
+        or reversalRush
     if postSof then
         window = window * 1.32
         emergency = math.max(emergency * 1.30, 22)
@@ -15013,13 +15143,28 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
     elseif enemyDribble then
         window = window * 1.15
         emergency = math.max(emergency * 1.12, 16)
+    elseif enemyTsunamiSurge then
+        if enemyTsunamiPushed or enemyTsunamiDisoriented then
+            window = window * 1.30
+            emergency = math.max(emergency * 1.28, 24)
+        else
+            window = window * 1.26
+            emergency = math.max(emergency * 1.24, 24)
+        end
+    elseif (T.TsunamiDetect or T.TsunamiCounter) and tsunamiSlowSnap then
+        window = window * 1.15
+        emergency = math.max(emergency * 1.12, 16)
+    end
+    if (T.TsunamiDetect or T.TsunamiCounter) and ballSlowCrawl then
+        -- Ball is actively slowed by Tsunami Slow mode / passive slow: keep timing tight so we never whiff early while it crawls
+        window = math.min(window, 0.24 + pingSafe * 0.50)
+        emergency = math.min(emergency, 13.5)
     end
 
     local titanActive, titanRad = false, 0
     window, emergency, titanActive, titanRad = self:ApplyTitanTiming(char, speed, window, emergency)
 
     if ball:GetAttribute("IsInTimeHoleAOE") == true then return "TIME HOLE" end
-    local st = self:GetBallState(ball)
     if (myDribble or enemyDribble) and st.parried then
         if st.dribbleMinDist == nil or distance < st.dribbleMinDist then
             st.dribbleMinDist = distance
@@ -15031,23 +15176,43 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
         local minReboundCd = speed > 250 and 0.09 or 0.14
         if st.dribbleAway and dtParry >= minReboundCd and radVel > 8 and (align or 0) >= 0.30 then
             st.parried = false
+            st.confirmedParryAt = 0
             st.dribbleAway = false
             st.dribbleRebound = true
             st.dribbleMinDist = distance
             st.token = st.token + 1
         end
     end
-    if myTsunami and st.parried then
+    local myReboundFresh = T.TsunamiDetect and (not myTsunamiSlowMode)
+        and (st.myTsunamiWallRebound == true or st.myTsunamiAway == true)
+        and (now - (st.myTsunamiReboundAt or S.MyTsunamiCastAt or 0)) <= 3.2
+    if myReboundFresh then
+        -- Rebound Tsunami launches ball to wall at 200-400+ spd (Target=""), then returns it to caster at 110-800+ spd
         if radVel < -8 or (align or 1) < -0.10 then
             st.myTsunamiAway = true
+            st.myTsunamiReturn = false
         end
         local dtParry = now - (st.lastParry or 0)
-        if st.myTsunamiAway and dtParry >= 0.06 and radVel > 8 and (align or 0) >= 0.35 then
+        if st.myTsunamiAway and dtParry >= 0.085 and radVel > 28 and (align or 0) >= 0.35 then
             st.parried = false
+            st.confirmedParryAt = 0
             st.myTsunamiAway = false
+            st.myTsunamiWallRebound = false
+            st.myTsunamiReturn = true
             st.retargeted = true
             st.token = st.token + 1
         end
+    elseif myTsunami and not myTsunamiSlowMode then
+        if radVel < -8 or (align or 1) < -0.10 then
+            st.myTsunamiAway = true
+            st.myTsunamiReboundAt = now
+            st.myTsunamiReturn = false
+        end
+    end
+    local myTsunamiReturn = T.TsunamiDetect and (not myTsunamiSlowMode) and (st.myTsunamiReturn == true)
+    if myTsunamiReturn then
+        window = window * 1.32
+        emergency = math.max(emergency * 1.28, 26)
     end
     local isDribbleRebound = (myDribble or enemyDribble) and st.dribbleRebound == true
     if isDribbleRebound then
@@ -15058,31 +15223,50 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
     end
     local dtLastParry = now - (st.lastParry or 0)
     local dtGlobalParry = now - (S.LastParryTime or 0)
-    -- Genuine bounce-back: ball targeted another player AFTER our last parry and came back to us
-    local trueBounceBack = (st.lastNotMeAt or 0) > (st.lastParry or 0) and (now - (st.retargetedAt or 0)) <= 0.35
-    local ultraFast = speed >= 280 and ((align or 0) >= 0.52 or distance <= 16)
-    -- Strict Tokyo-style anti-double-hit lock (0.20s same-shot per-ball, 0.06s global); relaxed only on genuine bounce-back / SoF / Tsunami / Dribble rebound
-    local minBallCd = (postSof or myTsunami or isDribbleRebound) and 0.05
-        or (trueBounceBack and 0.045 or 0.20)
-    local minGlobalCd = (postSof or trueBounceBack or myTsunami or isDribbleRebound) and 0.035 or 0.06
-    local canAttempt = (not st.parried) and (dtLastParry >= minBallCd) and (dtGlobalParry >= minGlobalCd)
-    if (myDribble or enemyDribble) and (not isDribbleRebound) and (dtLastParry < 0.14 or dtGlobalParry < 0.08) then
+    -- Genuine bounce-back requires a REAL non-empty enemy target after our last parry AND server round-trip margin (prevents flicker double-parry!)
+    local trueBounceBack = (st.lastNotMeReal == true)
+        and (st.lastNotMeAt or 0) > (st.lastParry or 0)
+        and (now - (st.retargetedAt or 0)) <= 0.40
+        and dtLastParry >= math.max(0.085, pingSafe * 0.42)
+    local ultraFast = speed >= 280 and ((align or 0) >= 0.52 or (distance <= 16 and radVel > 20))
+    -- Anti-double-parry lock scaled to ping so slow connections never swing twice while waiting for server replication!
+    local minBallCd = (postSof or myTsunamiReturn or isDribbleRebound) and 0.085
+        or (trueBounceBack and 0.085 or math.max(0.36, 0.22 + pingSafe * 1.00))
+    local minGlobalCd = (postSof or trueBounceBack or myTsunamiReturn or isDribbleRebound) and 0.06 or 0.11
+    local confirmedLock = (st.confirmedParryAt or 0) > 0
+        and (not st.leftTargetAfterParry)
+        and (not myTsunamiReturn)
+        and (not isDribbleRebound)
+    local serverParryingNow = (char ~= nil and char:GetAttribute("Parrying") == true)
+        and (not postSof) and (not trueBounceBack) and (not myTsunamiReturn) and (not isDribbleRebound)
+    local canAttempt = (not st.parried) and (not st.parrying) and (not confirmedLock) and (not serverParryingNow)
+        and (dtLastParry >= minBallCd) and (dtGlobalParry >= minGlobalCd)
+    if (now - (S.LastSpamTime or 0)) < 0.085 then
+        canAttempt = false
+    end
+    -- Never double-swing at a ball that is actively moving away from us
+    if speed >= 12 and (radVel < -4 or (align or 0) < 0.02) then
+        canAttempt = false
+    end
+    -- Avoid sending dead whiff packets on Remote v2 while parry is still on server cooldown for the same unbroken target
+    if canAttempt and (not isLobbyBall) and (not postSof) and (not trueBounceBack) and (not myTsunamiReturn) and (not isDribbleRebound) then
+        if dtLastParry < 1.15 and self:IsParryOnCooldown(pingSafe) then
+            canAttempt = false
+        end
+    end
+    if (myDribble or enemyDribble) and (not isDribbleRebound) and (dtLastParry < 0.16 or dtGlobalParry < 0.10) then
         canAttempt = false
     end
     if myDribble and ((align or 0) < 0.25 or radVel <= 4) then
         canAttempt = false
     end
-    if myTsunami and ((align or 0) < 0.25 or radVel <= 4) then
-        canAttempt = false
-    end
-    local myTsunamiReturn = myTsunami and radVel > 20 and (align or 0) >= 0.45
     local curvedAway = (not fastCounter) and (not trueBounceBack) and (not ultraFast) and (not myDribble) and (not myTsunamiReturn) and not (titanActive and distance <= (titanRad + 2))
         and self:IsCurvedAway(ball, ballPos, ballVel, root.Position, curveThresh, emergency, ping, S.FrameSmooth, awaySpeed)
-    if not st.parried and not curvedAway and self:TryAutoAbility(now, root, ball, isLobbyBall, ballPos, ballVel, ping, window, emergency, tti, distance) then
+    if not st.parried and not confirmedLock and not curvedAway and self:TryAutoAbility(now, root, ball, isLobbyBall, ballPos, ballVel, ping, window, emergency, tti, distance) then
         return "ABILITY"
     end
-    local emergencyHit = (distance <= 14.5 and (align or 0) > -0.15)
-        or (distance <= emergency and ((align or 0) >= 0.36 or trueBounceBack or reversalRush or titanActive))
+    local emergencyHit = (distance <= 12.5 and (speed < 12 or ((align or 0) >= 0.05 and radVel >= -2)))
+        or (distance <= emergency and (((align or 0) >= 0.40 and radVel > 2) or ((trueBounceBack or reversalRush or myTsunamiReturn or enemyTsunamiSurge or titanActive) and (align or 0) >= 0.22 and radVel > 5)))
     local inImpactWindow = (tti <= window) or emergencyHit
     if canAttempt
         and not curvedAway
@@ -15090,7 +15274,9 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
         if (postSof or trueBounceBack or myTsunamiReturn or (myDribble and st.dribbleRebound)) and self.Parry and self.Parry.ResetCoreDebounce then
             pcall(function() self.Parry:ResetCoreDebounce() end)
         end
+        st.parrying = true
         local parryFired = self:DoParry(ballPos)
+        st.parrying = false
         if parryFired then
             local fireTime = os.clock()
             S.LastParryTime = fireTime
@@ -15098,23 +15284,44 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
             S.ParriedCurrentTarget = true
             st.lastParry = fireTime
             st.parried = true
+            st.confirmedParryAt = 0
+            st.leftTargetAfterParry = false
             st.retargeted = false
+            st.lastNotMeReal = false
             st.dribbleAway = false
             st.dribbleRebound = false
             st.myTsunamiAway = false
+            st.myTsunamiWallRebound = false
+            st.myTsunamiReturn = false
+            st.tsunamiSlowUntilParry = false
             st.dribbleMinDist = distance
             st.token = st.token + 1
             local token = st.token
-            local resetDelay = myTsunami and 0.28 or (myDribble and 0.72 or (enemyDribble and 0.52 or 0.60))
+            local baseReset = math.clamp(0.95 + pingSafe * 1.40, 1.05, 1.50)
+            local resetDelay = myDribble and 0.85 or (enemyDribble and 0.75 or baseReset)
             task.delay(resetDelay, function()
-                if st.token == token then
-                    st.parried = false
+                if st.token == token and (st.confirmedParryAt or 0) == 0 then
+                    if not self:IsParryOnCooldown(pingSafe) then
+                        st.parried = false
+                    else
+                        task.delay(0.35, function()
+                            if st.token == token and (st.confirmedParryAt or 0) == 0 then
+                                st.parried = false
+                            end
+                        end)
+                    end
                 end
             end)
         end
     end
     if myDribble then
         return "DRIBBLE"
+    end
+    if (T.TsunamiDetect or T.TsunamiCounter) and ballSlowCrawl then
+        return "TSUNAMI SLOW"
+    end
+    if enemyTsunami then
+        return "TSUNAMI COUNTER"
     end
     if myTsunami then
         return "TSUNAMI"
@@ -15276,12 +15483,19 @@ function Hub:StartBladeEngine()
         local activeBall = root and inMatch and self:GetActiveBall(inMatch, root.Position, LocalPlayer.Name) or nil
         if activeBall and isBallTargetedAtMe(activeBall, LocalPlayer) then
             local st = self:GetBallState(activeBall)
-            if (os.clock() - (st.lastParry or 0)) >= 0.18 then
-                st.parried = false
-                st.lastParry = 0
-                st.token = (st.token or 0) + 1
-                if self.Parry and self.Parry.ResetCoreDebounce then
-                    pcall(function() self.Parry:ResetCoreDebounce() end)
+            local alreadyConfirmed = (st.confirmedParryAt or 0) > 0 and not st.leftTargetAfterParry
+            if (not alreadyConfirmed) and (os.clock() - (st.lastParry or 0)) >= 0.22 then
+                local bpos = getBallPos(activeBall)
+                local bvel = self:GetBallVelocity(activeBall, 1 / 60)
+                local toMe = bpos and (root.Position - bpos) or nil
+                local approaching = (toMe and toMe.Magnitude > 0.001) and (bvel:Dot(toMe.Unit) > 10) or false
+                if approaching then
+                    st.parried = false
+                    st.lastParry = 0
+                    st.token = (st.token or 0) + 1
+                    if self.Parry and self.Parry.ResetCoreDebounce then
+                        pcall(function() self.Parry:ResetCoreDebounce() end)
+                    end
                 end
             end
         end
@@ -15315,8 +15529,14 @@ function Hub:StartBladeEngine()
                 S.AbsConfDur = acDur
                 S.AbsConfUntil = self.Services.Workspace:GetServerTimeNow() + acDur
             end
-            if casterChar == LocalPlayer.Character and abAttr == "Dribble" and T.DribbleDetect then
-                primeCounterBall(3.2, "MyDribbleUntil")
+            if casterChar == LocalPlayer.Character then
+                if abAttr == "Dribble" and T.DribbleDetect then
+                    primeCounterBall(3.2, "MyDribbleUntil")
+                elseif abAttr == "Tsunami" and T.TsunamiDetect then
+                    local nowTs = os.clock()
+                    S.MyTsunamiCastAt = nowTs
+                    S.MyTsunamiUntil = math.max(S.MyTsunamiUntil or 0, nowTs + 3.2)
+                end
             elseif casterChar ~= LocalPlayer.Character and type(abAttr) == "string" then
                 if T.DribbleCounter and abAttr == "Dribble" then
                     primeCounterBall(3.2, "DribbleUntil")
@@ -15326,6 +15546,8 @@ function Hub:StartBladeEngine()
                     primeCounterBall(4.5, "SingularityUntil")
                 elseif T.AeroCounter and abAttr == "Aerodynamic Slash" then
                     primeCounterBall(4.5, "AeroUntil")
+                elseif T.TsunamiCounter and abAttr == "Tsunami" then
+                    S.EnemyTsunamiUntil = math.max(S.EnemyTsunamiUntil or 0, os.clock() + 4.2)
                 end
             end
         end))
@@ -15361,6 +15583,33 @@ function Hub:StartBladeEngine()
         hookedRuntimeFolders[rf] = true
         track(rf.ChildAdded:Connect(function(child)
             local cname = child.Name
+            if cname == "TsunamiWave" or cname == "TsunamiFloodedArea" then
+                local nowTs = os.clock()
+                local myCh = LocalPlayer.Character
+                -- Upgrade >= 1 Tsunami emits an outbound wave + return wave (~1.8-2.2s total)
+                local isMineWave = (nowTs - (S.MyTsunamiCastAt or 0)) < 2.2
+                    or (myCh ~= nil and myCh:GetAttribute("TsunamiActive") == true and (nowTs - (S.MyTsunamiCastAt or 0)) < 2.8)
+                if isMineWave then
+                    if cname == "TsunamiWave" then
+                        S.MyTsunamiWaveInst = child
+                    else
+                        S.MyTsunamiFloodInst = child
+                    end
+                    if T.TsunamiDetect then
+                        S.MyTsunamiUntil = math.max(S.MyTsunamiUntil or 0, nowTs + 2.6)
+                    end
+                else
+                    if cname == "TsunamiWave" then
+                        S.EnemyTsunamiWaveInst = child
+                    else
+                        S.EnemyTsunamiFloodInst = child
+                    end
+                    if T.TsunamiCounter then
+                        S.EnemyTsunamiUntil = math.max(S.EnemyTsunamiUntil or 0, nowTs + 4.0)
+                    end
+                end
+                return
+            end
             if T.AeroCounter and cname == "Tornado" then
                 S.AeroTornadoInst = child
                 primeCounterBall(4.5, "AeroUntil")
@@ -15420,7 +15669,31 @@ function Hub:StartBladeEngine()
             local cc = b:FindFirstChild("ComboCounter")
             if cc then self:OnComboCounter(cc) end
             trackBall(st, b.ChildAdded:Connect(function(ch)
-                if ch.Name == "ComboCounter" then self:OnComboCounter(ch) end
+                if ch.Name == "ComboCounter" then
+                    self:OnComboCounter(ch)
+                elseif ch:IsA("Sound") then
+                    local nowSfx = os.clock()
+                    if ch.Name == "sfx" or ch.SoundId == "rbxassetid://16180577144" then
+                        -- Cloned from WaterElement.GeyserEffect.sfx when a Rebound Tsunami wave hits the ball
+                        if (nowSfx - (S.MyTsunamiCastAt or 0)) <= 2.6 then
+                            if T.TsunamiDetect then
+                                st.myTsunamiWallRebound = true
+                                st.myTsunamiAway = true
+                                st.myTsunamiReturn = false
+                                st.myTsunamiReboundAt = nowSfx
+                            end
+                        elseif T.TsunamiCounter then
+                            st.enemyTsunamiReboundAt = nowSfx
+                            S.EnemyTsunamiUntil = math.max(S.EnemyTsunamiUntil or 0, nowSfx + 3.5)
+                        end
+                    elseif ch.Name == "IceTrapFrozen" then
+                        -- Cloned from FreezeTrap.IceTrapFrozen when a Slow-mode Tsunami wave hits the ball (slowBallUntilParry)
+                        if T.TsunamiDetect or T.TsunamiCounter then
+                            st.tsunamiSlowUntilParry = true
+                            st.tsunamiSlowAt = nowSfx
+                        end
+                    end
+                end
             end))
             trackBall(st, b.DescendantAdded:Connect(function(d)
                 if d.Name == "ZOOKIEZA" then onEnemyInfinityRelease(b) end
@@ -15505,8 +15778,46 @@ function Hub:StartBladeEngine()
             self:StartSofLoop(true, nil, 0)
         end
     end
+    local function bindCharTsunamiAttrs(ch)
+        if not ch then return end
+        if S.TsunamiAttrChar == ch then return end
+        S.TsunamiAttrChar = ch
+        local prevUses = tonumber(ch:GetAttribute("TsunamiUses")) or 0
+        local prevCharges = tonumber(ch:GetAttribute("TsunamiCharges"))
+        local function markMyTsunamiWave()
+            if not T.TsunamiDetect then return end
+            local nowTs = os.clock()
+            S.MyTsunamiCastAt = nowTs
+            S.MyTsunamiUntil = math.max(S.MyTsunamiUntil or 0, nowTs + 3.2)
+        end
+        track(ch:GetAttributeChangedSignal("TsunamiUses"):Connect(function()
+            local cur = tonumber(ch:GetAttribute("TsunamiUses")) or 0
+            if cur > prevUses then
+                markMyTsunamiWave()
+            end
+            prevUses = cur
+        end))
+        track(ch:GetAttributeChangedSignal("TsunamiCharges"):Connect(function()
+            local cur = tonumber(ch:GetAttribute("TsunamiCharges"))
+            if cur ~= nil and prevCharges ~= nil and cur < prevCharges then
+                markMyTsunamiWave()
+            end
+            prevCharges = cur
+        end))
+        track(ch:GetAttributeChangedSignal("TsunamiActive"):Connect(function()
+            if ch:GetAttribute("TsunamiActive") == true then
+                markMyTsunamiWave()
+            end
+        end))
+        track(ch:GetAttributeChangedSignal("TsunamiDisoriented"):Connect(function()
+            if T.TsunamiCounter and ch:GetAttribute("TsunamiDisoriented") == true then
+                S.EnemyTsunamiUntil = math.max(S.EnemyTsunamiUntil or 0, os.clock() + 2.8)
+            end
+        end))
+    end
     if LocalPlayer.Character then
         bindCharFuryCatch(LocalPlayer.Character)
+        bindCharTsunamiAttrs(LocalPlayer.Character)
     end
     if abRep and abRep:IsA("RemoteEvent") then
         track(abRep.OnClientEvent:Connect(function(payload)
@@ -15550,10 +15861,26 @@ function Hub:StartBladeEngine()
                             local bpos = activeBall and getBallPos(activeBall) or nil
                             if sofMode ~= "Accurate" then
                                 S.EnemySofUntil = os.clock() + 1.2
-                                self:DoParry(bpos)
+                                if self:DoParry(bpos) then
+                                    local nowSof = os.clock()
+                                    S.LastParryTime = nowSof
+                                    if activeBall then
+                                        local stSof = self:GetBallState(activeBall)
+                                        stSof.lastParry = nowSof
+                                        stSof.parried = true
+                                    end
+                                end
                             elseif targetingMe then
                                 S.EnemySofUntil = os.clock() + 0.6
-                                self:DoParry(bpos)
+                                if self:DoParry(bpos) then
+                                    local nowSof = os.clock()
+                                    S.LastParryTime = nowSof
+                                    if activeBall then
+                                        local stSof = self:GetBallState(activeBall)
+                                        stSof.lastParry = nowSof
+                                        stSof.parried = true
+                                    end
+                                end
                             end
                         end
                     end
@@ -15571,10 +15898,35 @@ function Hub:StartBladeEngine()
                     primeCounterBall(3.2, "MyDribbleUntil")
                 elseif T.DribbleCounter and payload.caster ~= LocalPlayer.Character and cbName:find("Dribble", 1, true) then
                     primeCounterBall(3.2, "DribbleUntil")
+                elseif cbName:find("Tsunami", 1, true) then
+                    local nowTs = os.clock()
+                    if payload.caster == LocalPlayer.Character then
+                        if T.TsunamiDetect then
+                            S.MyTsunamiCastAt = nowTs
+                            S.MyTsunamiUntil = math.max(S.MyTsunamiUntil or 0, nowTs + 3.2)
+                        end
+                    elseif T.TsunamiCounter then
+                        S.EnemyTsunamiUntil = math.max(S.EnemyTsunamiUntil or 0, nowTs + 4.2)
+                    end
                 end
             end
         end))
     end
+    pcall(function()
+        local sh = self.Services.ReplicatedStorage:FindFirstChild("Shared")
+        local abFolder = sh and sh:FindFirstChild("Abilities")
+        local tsMod = abFolder and abFolder:FindFirstChild("Tsunami")
+        local tsHit = tsMod and tsMod:FindFirstChild("TsunamiHit")
+        if tsHit and tsHit:IsA("RemoteEvent") then
+            track(tsHit.OnClientEvent:Connect(function(_, duration)
+                -- Shared.Abilities.Tsunami only fires TsunamiHit to enemy victims (never to the caster)
+                if T.TsunamiCounter then
+                    local dur = math.max(tonumber(duration) or 2.8, 2.5)
+                    S.EnemyTsunamiUntil = math.max(S.EnemyTsunamiUntil or 0, os.clock() + dur)
+                end
+            end))
+        end
+    end)
     if parrySuccess and parrySuccess:IsA("RemoteEvent") then
         track(parrySuccess.OnClientEvent:Connect(function()
             local now = os.clock()
@@ -15582,16 +15934,32 @@ function Hub:StartBladeEngine()
             S.ParryRefreshedAt = now
             S.ClashHits = S.ClashHits + 1
             S.LastClashTick = now
+            if not T.ManualSpam and (now - (S.LastSpamTime or 0)) > 0.15 then
+                S.LastParryTime = math.max(S.LastParryTime or 0, now)
+            end
+            -- Confirm our parry on the active ball so fallback timers never fire a second unnecessary hit
+            local rootConf, inMatchConf = self:GetLocalRoot()
+            local ballConf = rootConf and self:GetActiveBall(inMatchConf, rootConf.Position, LocalPlayer.Name) or nil
+            if ballConf then
+                local stConf = self:GetBallState(ballConf)
+                if (now - (stConf.lastParry or 0)) < 0.75 and not stConf.leftTargetAfterParry then
+                    stConf.confirmedParryAt = now
+                    stConf.parried = true
+                    stConf.tsunamiSlowUntilParry = false
+                    stConf.token = (stConf.token or 0) + 1
+                end
+            end
             if T.DribbleDetect and (now < (S.MyDribbleBlockUntil or 0) or now < (S.MyDribbleUntil or 0)) then
                 S.MyDribbleLastSuccess = now
                 S.MyDribbleBlockUntil = 0
                 S.LastParryTime = now
-                local root, inMatch = self:GetLocalRoot()
-                local activeBall = root and inMatch and self:GetActiveBall(inMatch, root.Position, LocalPlayer.Name) or nil
+                local root, inMatch = rootConf, inMatchConf
+                local activeBall = (root and inMatch) and ballConf or nil
                 if activeBall then
                     local st = self:GetBallState(activeBall)
                     local bpos = getBallPos(activeBall)
                     st.lastParry = now
+                    st.confirmedParryAt = now
                     st.parried = true
                     st.dribbleAway = false
                     st.dribbleRebound = false
@@ -15603,20 +15971,33 @@ function Hub:StartBladeEngine()
                     end)
                 end
             end
-            -- Reactive clash hit: immediately follow up on confirmed parry while actively spamming
-            if (T.ManualSpam or (now - (S.LastSpamTime or 0)) <= 0.25) and (now - (S.LastReactiveSpam or 0)) >= 0.015 then
-                local root, inMatch = self:GetLocalRoot()
+            -- Reactive clash hit: immediately follow up on confirmed parry while actively in ManualSpam or a verified close AutoSpam clash
+            local allowReactive = T.ManualSpam or (T.AutoSpam and (now - (S.LastSpamTime or 0)) <= 0.16)
+            if allowReactive and (now - (S.LastReactiveSpam or 0)) >= 0.018 then
+                local root, inMatch = rootConf, inMatchConf
                 if root and inMatch then
                     local char = root.Parent
-                    local activeBall = self:GetActiveBall(inMatch, root.Position, LocalPlayer.Name)
+                    local activeBall = ballConf
                     if activeBall and activeBall:GetAttribute("IsInTimeHoleAOE") ~= true
                         and not self:IsInfinityBlocking(char) and not self:IsSlashesOfFuryBlocking(char) then
-                        S.LastReactiveSpam = now
-                        S.LastSpamTime = now
-                        if self.Parry and self.Parry.ResetCoreDebounce then
-                            pcall(function() self.Parry:ResetCoreDebounce() end)
+                        local okToFollow = T.ManualSpam
+                        if not okToFollow then
+                            local bpos = getBallPos(activeBall)
+                            local enemy, enemyDist = self:GetNearestEnemy(root.Position)
+                            local bDist = bpos and (root.Position - bpos).Magnitude or math.huge
+                            local curTgt = getBallTarget(activeBall, LocalPlayer)
+                            local eName = enemy and enemy.Parent and enemy.Parent.Name or ""
+                            okToFollow = (enemy ~= nil and enemyDist <= 26 and bDist <= 28)
+                                and (curTgt == "" or curTgt == LocalPlayer.Name or curTgt == eName)
                         end
-                        self:DoParry(getBallPos(activeBall), true)
+                        if okToFollow then
+                            S.LastReactiveSpam = now
+                            S.LastSpamTime = now
+                            if self.Parry and self.Parry.ResetCoreDebounce then
+                                pcall(function() self.Parry:ResetCoreDebounce() end)
+                            end
+                            self:DoParry(getBallPos(activeBall), true)
+                        end
                     end
                 end
             end
@@ -15639,6 +16020,7 @@ function Hub:StartBladeEngine()
     track(LocalPlayer.CharacterAdded:Connect(function(newChar)
         self:ResetBallState()
         bindCharFuryCatch(newChar)
+        bindCharTsunamiAttrs(newChar)
         if self.Config.Toggles.SelfChams then
             task.delay(0.35, function() pcall(function() self:UpdateSelfChams() end) end)
         end
@@ -15842,29 +16224,48 @@ function Hub:StartBladeEngine()
             if targetIsMeNow then
                 st.retargetedAt = nowTick
                 st.retargeted = true
-                if (st.lastNotMeAt or 0) > (st.lastParry or 0) then
+                if st.lastNotMeReal and (st.lastNotMeAt or 0) > (st.lastParry or 0) then
                     st.parried = false
+                    st.confirmedParryAt = 0
                     st.token = (st.token or 0) + 1
                 end
-            else
+            elseif curTgt ~= "" then
+                -- Real target switch to another player (never unlock on empty-string attribute flicker!)
                 S.ParriedCurrentTarget = false
                 st.lastNotMeAt = nowTick
+                st.lastNotMeReal = true
+                st.leftTargetAfterParry = true
+                st.confirmedParryAt = 0
                 st.parried = false
                 st.retargeted = true
                 st.dribbleAway = false
                 st.dribbleRebound = false
+                st.myTsunamiAway = false
+                st.myTsunamiWallRebound = false
+                st.myTsunamiReturn = false
+                st.tsunamiSlowUntilParry = false
                 st.dribbleMinDist = nil
                 st.token = (st.token or 0) + 1
             end
-        elseif (curTgt ~= "" and not targetIsMeNow) and st.parried then
-            S.ParriedCurrentTarget = false
-            st.lastNotMeAt = nowTick
-            st.parried = false
-            st.retargeted = true
-            st.dribbleAway = false
-            st.dribbleRebound = false
-            st.dribbleMinDist = nil
-            st.token = (st.token or 0) + 1
+        elseif (curTgt ~= "" and not targetIsMeNow) and (st.parried or not st.leftTargetAfterParry) then
+            -- Only unlock once target is confirmed another player
+            if (nowTick - (st.lastParry or 0)) >= 0.04 then
+                S.ParriedCurrentTarget = false
+                st.lastNotMeAt = nowTick
+                st.lastNotMeReal = true
+                st.leftTargetAfterParry = true
+                st.confirmedParryAt = 0
+                st.parried = false
+                st.retargeted = true
+                st.dribbleAway = false
+                st.dribbleRebound = false
+                st.myTsunamiAway = false
+                st.myTsunamiWallRebound = false
+                st.myTsunamiReturn = false
+                st.tsunamiSlowUntilParry = false
+                st.dribbleMinDist = nil
+                st.token = (st.token or 0) + 1
+            end
         end
     end
 
@@ -16057,15 +16458,13 @@ function Hub:StartBladeEngine()
             local curTgt = getBallTarget(b, LocalPlayer)
             local targetIsMeNow = isBallTargetedAtMe(b, LocalPlayer)
             handleBallTargetTransition(b, st, curTgt, targetIsMeNow, nowSig)
-            if curTgt == "" and self:IsMyTsunamiActive(LocalPlayer.Character, nowSig) then
-                S.ParriedCurrentTarget = false
-                st.parried = false
-                st.retargeted = true
-                st.dribbleAway = false
-                st.dribbleRebound = false
+            local myTsSig, myTsSlowSig = self:IsMyTsunamiActive(LocalPlayer.Character, nowSig)
+            local rawTgt = b:GetAttribute("target")
+            if (curTgt == "" or rawTgt == nil) and (myTsSig or (T.TsunamiDetect and (nowSig - (S.MyTsunamiCastAt or 0)) <= 2.8)) and not myTsSlowSig then
+                st.myTsunamiWallRebound = true
                 st.myTsunamiAway = true
-                st.dribbleMinDist = nil
-                st.token = (st.token or 0) + 1
+                st.myTsunamiReturn = false
+                st.myTsunamiReboundAt = nowSig
             elseif curTgt ~= "" and (T.AutoParry or T.LobbyParry) then
                 safeStepEngine()
             end
