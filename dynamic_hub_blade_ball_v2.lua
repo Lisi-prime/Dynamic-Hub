@@ -2268,7 +2268,7 @@ function Hub:Init()
             Card_AbilityESP = "ability esp icon text cooldown charges scale",
             Card_Shaders = "shaders lighting rtx morning midday evening night horror ghibli vhs noir film dreamy arctic",
             Card_Particles = "particles snow rain sakura embers fireflies starfield weather amount speed scale wind color",
-            Card_ElderDragon = "dragon ice fire pet fly wings roar flames path orbit hover arena blade ball companion",
+            Card_ElderDragon = "dragon ice fire chinese void purple violet obsidian imperial serpent twin pet fly wings roar flames path orbit hover coil spiral arena blade ball companion",
             Card_Staff = "staff admin moderator detector notification leave",
             Card_AutoRewards = "auto claim grab daily playtime pass battlepass quest friend friends invite rewards",
             Card_AutoOpen = "auto open spin wheel sword explosion premium crate case unbox",
@@ -2524,6 +2524,13 @@ function Hub:Init()
     self:SetupMusicWidget()
     self:StartBladeEngine()
     self:CheckAutoload()
+    if self.Config.Toggles.ElderDragon and not self.State.DragonState and self.ApplyElderDragon then
+        task.spawn(function()
+            if self.Config.Toggles.ElderDragon and not self.State.DragonState then
+                pcall(function() self:ApplyElderDragon(true) end)
+            end
+        end)
+    end
 
     local cam = self.Services.Workspace.CurrentCamera
     if cam then
@@ -5893,7 +5900,7 @@ function Hub:CleanupVisuals()
     self:DisableShader()
     self:CleanupWorldParticles()
     self:CleanupMusicWidget()
-    if self.CleanupElderDragon then pcall(function() self:CleanupElderDragon() end) end
+    if self.CleanupElderDragon then pcall(function() self:CleanupElderDragon(true) end) end
 end
 
 function Hub:EnsureTopLeftHUD()
@@ -6518,7 +6525,15 @@ function Hub:UpdateAutoTune(pingSec, speed, turnRate, closingSpeed, align)
     local dtCall = math.clamp(now - (S.TuneLastCallAt or (now - 0.016)), 0.001, 0.12)
     S.TuneLastCallAt = now
 
-    local pingMs = math.clamp((pingSec or 0.08) * 1000, 10, 600)
+    local rawPingMs = nil
+    local okRaw, rawVal = pcall(function()
+        local item = self.Services.Stats.Network.ServerStatsItem:FindFirstChild("Data Ping")
+        return item and item:GetValue()
+    end)
+    if okRaw and type(rawVal) == "number" and rawVal == rawVal and rawVal > 0 then
+        rawPingMs = rawVal
+    end
+    local pingMs = math.clamp(rawPingMs or ((pingSec or 0.08) * 1000), 10, 600)
     local dtSample = now - (S.TuneLastSampleAt or 0)
     if dtSample >= 0.08 then
         local prev = S.TunePrevPing or pingMs
@@ -6526,14 +6541,16 @@ function Hub:UpdateAutoTune(pingSec, speed, turnRate, closingSpeed, align)
         S.TuneLastSampleAt = now
         local jitter = math.abs(pingMs - prev)
         S.TunePingSmooth = S.TunePingSmooth and (S.TunePingSmooth * 0.85 + pingMs * 0.15) or pingMs
-        S.TuneJitter = S.TuneJitter and (S.TuneJitter * 0.85 + jitter * 0.15) or jitter
+        S.TuneJitter = S.TuneJitter and (S.TuneJitter * 0.78 + jitter * 0.22) or jitter
     end
     local jitter = S.TuneJitter or 0
     local okPhys, physFps = pcall(function() return self.Services.Workspace:GetRealPhysicsFPS() end)
-    local fps = math.clamp((okPhys and type(physFps) == "number" and physFps > 1 and physFps) or S.RealFps or S.FpsSmooth or 60, 15, 240)
+    local renderFps = S.RealFps or S.FpsSmooth or 60
+    local physVal = (okPhys and type(physFps) == "number" and physFps > 1) and physFps or renderFps
+    local fps = math.clamp(math.min(physVal, renderFps), 15, 240)
     local frameMs = 1000 / fps
-    -- Engine.ParryParams ALREADY compensates for one-way ping (RTT * 0.52), so AutoTune only reacts to JITTER, low FPS, and high speed!
-    local instability = jitter * 0.45 + math.max(0, frameMs - 16.7) * 0.5
+    -- Engine.ParryParams ALREADY compensates for one-way ping, so AutoTune reacts to raw JITTER, low render/physics FPS, and speed!
+    local instability = jitter * 0.45 + math.max(0, frameMs - 16.7) * 0.55
 
     local spd = tonumber(speed) or S.BallSpeed or 0
     local closeSpd = math.max(0, tonumber(closingSpeed) or 0)
@@ -6557,11 +6574,15 @@ function Hub:UpdateAutoTune(pingSec, speed, turnRate, closingSpeed, align)
     if closeSpd > 240 then targetRange = targetRange + math.clamp((closeSpd - 240) / 300, 0, 1.0) end
     if method == "Keypress" then targetRange = targetRange + 0.5 end
 
-    -- Time-normalized smoothing so 30 FPS and 240 FPS converge at the exact same speed (no spike-slamming at high FPS!)
-    local rate = (spd >= 220 or (S.RecentParries or 0) >= 2) and 6.5 or 3.5
-    local alpha = 1 - math.exp(-dtCall * rate)
-    S.TuneAccSmooth = S.TuneAccSmooth and (S.TuneAccSmooth * (1 - alpha) + targetAcc * alpha) or targetAcc
-    S.TuneRangeSmooth = S.TuneRangeSmooth and (S.TuneRangeSmooth * (1 - alpha) + targetRange * alpha) or targetRange
+    -- Fast attack on speed/instability spikes, gentle decay between hits so high-speed rounds stay primed
+    local prevAcc = S.TuneAccSmooth or targetAcc
+    local prevRng = S.TuneRangeSmooth or targetRange
+    local accRate = (targetAcc > prevAcc) and ((spd >= 220 or (S.RecentParries or 0) >= 2) and 11.0 or 6.5) or 1.8
+    local rngRate = (targetRange > prevRng) and ((spd >= 220 or (S.RecentParries or 0) >= 2) and 11.0 or 6.5) or 1.8
+    local alphaAcc = 1 - math.exp(-dtCall * accRate)
+    local alphaRng = 1 - math.exp(-dtCall * rngRate)
+    S.TuneAccSmooth = prevAcc * (1 - alphaAcc) + targetAcc * alphaAcc
+    S.TuneRangeSmooth = prevRng * (1 - alphaRng) + targetRange * alphaRng
 
     local acc = math.clamp(math.floor(S.TuneAccSmooth + 0.5), 45, 76)
     local rng = math.clamp(math.floor(S.TuneRangeSmooth + 0.5), 0, 5)
@@ -8856,12 +8877,12 @@ function Hub:BuildVisualsTab(container)
         self:ApplyElderDragon(v)
         self:QueueSave()
     end, "ElderDragon", false)
-    self:CreateDropdown(sDragon, "Dragon Element", { "Ice", "Fire", "Twin" }, self.Config.Values.DragonElement or "Ice", function(v)
+    self:CreateDropdown(sDragon, "Dragon Element", { "Ice", "Fire", "Twin", "Chinese", "Chinese Void", "Chinese Twin", "Chinese Void Twin", "Chinese + Void", "Chinese + Ice", "Chinese + Fire", "Void + Ice", "Void + Fire" }, self.Config.Values.DragonElement or "Ice", function(v)
         self.Config.Values.DragonElement = v
         if self.UpdateElderDragonTheme then self:UpdateElderDragonTheme() end
         self:QueueSave()
     end, "DragonElement")
-    self:CreateDropdown(sDragon, "Flight Mode", { "Hover Behind", "Orbit", "Figure-8", "Arena Circle", "Custom Path" }, self.Config.Values.DragonFlightMode or "Hover Behind", function(v)
+    self:CreateDropdown(sDragon, "Flight Mode", { "Hover Behind", "Orbit", "Figure-8", "Coil Spiral", "Arena Circle", "Custom Path" }, self.Config.Values.DragonFlightMode or "Hover Behind", function(v)
         self.Config.Values.DragonFlightMode = v
         if self.State.DragonState then
             for _, rig in ipairs(self.State.DragonState.Rigs or {}) do
@@ -8929,9 +8950,23 @@ function Hub:BuildVisualsTab(container)
 end
 
 -- ============================================================================
--- ELDER DRAGON V3 (ICE / FIRE / TWIN, CUSTOM DRAW PATH, 49 BONES)
+-- ELDER DRAGON V3 & IMPERIAL CHINESE DRAGONS (ICE / FIRE / CHINESE / VOID)
 -- ============================================================================
 local ELDER_DRAGON_MODEL_ID = "rbxassetid://111378912468428"
+local CHINESE_DRAGON_MODEL_ID = "rbxassetid://101465072948921"
+local CHINESE_VOID_MODEL_ID = "rbxassetid://100005994243778"
+local CHINESE_CRIMSON_MAPS = {
+    ChineseDragon_Head = "rbxassetid://103130554651195",
+    ChineseDragon_Body = "rbxassetid://129278008988992",
+    ChineseDragon_Mane_Fins = "rbxassetid://98830310738550",
+    ChineseDragon_Horns_Claws_Teeth = "rbxassetid://74508983509309",
+}
+local CHINESE_VOID_MAPS = {
+    ChineseDragon_Head = "rbxassetid://110366351545891",
+    ChineseDragon_Body = "rbxassetid://128325862132508",
+    ChineseDragon_Mane_Fins = "rbxassetid://132244560134891",
+    ChineseDragon_Horns_Claws_Teeth = "rbxassetid://112601427877825",
+}
 local ELDER_DRAGON_THEMES = {
     Ice = {
         maps = {
@@ -8970,6 +9005,86 @@ local ELDER_DRAGON_THEMES = {
         breathCoreMid = Color3.fromRGB(255, 148, 28),
         breathMid = Color3.fromRGB(255, 92, 16),
         breathEnd = Color3.fromRGB(145, 18, 4),
+    },
+    Chinese = {
+        isChinese = true,
+        maps = CHINESE_CRIMSON_MAPS,
+        neon = Color3.fromRGB(255, 198, 38),
+        pupil = Color3.fromRGB(10, 6, 6),
+        flameStart = Color3.fromRGB(255, 245, 170),
+        flameEnd = Color3.fromRGB(220, 32, 22),
+        lightCol = Color3.fromRGB(255, 178, 45),
+        auraTex = "rbxasset://textures/particles/sparkles_main.dds",
+        breathCoreTex = "rbxasset://textures/particles/fire_main.dds",
+        breathSmokeTex = "rbxasset://textures/particles/smoke_main.dds",
+        breathCoreMid = Color3.fromRGB(255, 196, 52),
+        breathMid = Color3.fromRGB(245, 86, 22),
+        breathEnd = Color3.fromRGB(135, 14, 20),
+        cloudStart = Color3.fromRGB(255, 225, 130),
+        cloudEnd = Color3.fromRGB(185, 28, 28),
+        trailStart = Color3.fromRGB(255, 222, 95),
+        trailMid = Color3.fromRGB(235, 78, 26),
+        trailEnd = Color3.fromRGB(125, 14, 24),
+    },
+    ChineseTwin = {
+        isChinese = true,
+        maps = CHINESE_CRIMSON_MAPS,
+        neon = Color3.fromRGB(255, 232, 110),
+        pupil = Color3.fromRGB(10, 6, 6),
+        flameStart = Color3.fromRGB(255, 250, 210),
+        flameEnd = Color3.fromRGB(255, 128, 24),
+        lightCol = Color3.fromRGB(255, 208, 72),
+        auraTex = "rbxasset://textures/particles/sparkles_main.dds",
+        breathCoreTex = "rbxasset://textures/particles/fire_main.dds",
+        breathSmokeTex = "rbxasset://textures/particles/smoke_main.dds",
+        breathCoreMid = Color3.fromRGB(255, 225, 92),
+        breathMid = Color3.fromRGB(255, 136, 28),
+        breathEnd = Color3.fromRGB(175, 42, 12),
+        cloudStart = Color3.fromRGB(255, 240, 170),
+        cloudEnd = Color3.fromRGB(230, 112, 24),
+        trailStart = Color3.fromRGB(255, 245, 155),
+        trailMid = Color3.fromRGB(255, 165, 42),
+        trailEnd = Color3.fromRGB(185, 45, 18),
+    },
+    ChineseVoid = {
+        isChinese = true,
+        maps = CHINESE_VOID_MAPS,
+        neon = Color3.fromRGB(195, 78, 255),
+        pupil = Color3.fromRGB(8, 4, 12),
+        flameStart = Color3.fromRGB(238, 198, 255),
+        flameEnd = Color3.fromRGB(128, 24, 245),
+        lightCol = Color3.fromRGB(185, 65, 255),
+        auraTex = "rbxasset://textures/particles/sparkles_main.dds",
+        breathCoreTex = "rbxasset://textures/particles/fire_main.dds",
+        breathSmokeTex = "rbxasset://textures/particles/smoke_main.dds",
+        breathCoreMid = Color3.fromRGB(198, 88, 255),
+        breathMid = Color3.fromRGB(142, 42, 238),
+        breathEnd = Color3.fromRGB(58, 12, 118),
+        cloudStart = Color3.fromRGB(210, 145, 255),
+        cloudEnd = Color3.fromRGB(88, 22, 165),
+        trailStart = Color3.fromRGB(232, 168, 255),
+        trailMid = Color3.fromRGB(162, 52, 255),
+        trailEnd = Color3.fromRGB(52, 12, 112),
+    },
+    ChineseVoidTwin = {
+        isChinese = true,
+        maps = CHINESE_VOID_MAPS,
+        neon = Color3.fromRGB(224, 108, 255),
+        pupil = Color3.fromRGB(8, 4, 12),
+        flameStart = Color3.fromRGB(250, 218, 255),
+        flameEnd = Color3.fromRGB(172, 38, 245),
+        lightCol = Color3.fromRGB(214, 88, 255),
+        auraTex = "rbxasset://textures/particles/sparkles_main.dds",
+        breathCoreTex = "rbxasset://textures/particles/fire_main.dds",
+        breathSmokeTex = "rbxasset://textures/particles/smoke_main.dds",
+        breathCoreMid = Color3.fromRGB(228, 112, 255),
+        breathMid = Color3.fromRGB(176, 52, 245),
+        breathEnd = Color3.fromRGB(78, 16, 138),
+        cloudStart = Color3.fromRGB(232, 170, 255),
+        cloudEnd = Color3.fromRGB(122, 28, 188),
+        trailStart = Color3.fromRGB(246, 192, 255),
+        trailMid = Color3.fromRGB(196, 68, 255),
+        trailEnd = Color3.fromRGB(76, 14, 132),
     },
 }
 
@@ -9018,15 +9133,114 @@ local function dragonCatmullRom(p0, p1, p2, p3, t)
     )
 end
 
-local function dragonResolveElements(sel)
-    if sel == "Twin" then return "Ice", true end
-    if sel == "Fire" then return "Fire", false end
-    return "Ice", false
+local function dragonResolveSpecs(sel)
+    if sel == "Chinese" then
+        return {
+            { kind = "Chinese", elem = "Chinese", isTwin = false, initPhase = 0 },
+        }, "Imperial Chinese Dragon"
+    elseif sel == "Chinese Void" then
+        return {
+            { kind = "Chinese", elem = "ChineseVoid", isTwin = false, initPhase = 0 },
+        }, "Void Obsidian Dragon"
+    elseif sel == "Chinese Twin" then
+        return {
+            { kind = "Chinese", elem = "Chinese", isTwin = false, initPhase = 0 },
+            { kind = "Chinese", elem = "ChineseTwin", isTwin = true, initPhase = math.pi },
+        }, "Twin Imperial Chinese Dragons"
+    elseif sel == "Chinese Void Twin" then
+        return {
+            { kind = "Chinese", elem = "ChineseVoid", isTwin = false, initPhase = 0 },
+            { kind = "Chinese", elem = "ChineseVoidTwin", isTwin = true, initPhase = math.pi },
+        }, "Twin Void Obsidian Dragons"
+    elseif sel == "Chinese + Void" then
+        return {
+            { kind = "Chinese", elem = "Chinese", isTwin = false, initPhase = 0 },
+            { kind = "Chinese", elem = "ChineseVoid", isTwin = true, initPhase = math.pi },
+        }, "Crimson + Void Dragons"
+    elseif sel == "Chinese + Ice" then
+        return {
+            { kind = "Chinese", elem = "Chinese", isTwin = false, initPhase = 0 },
+            { kind = "Elder", elem = "Ice", isTwin = true, initPhase = math.pi * 0.65 },
+        }, "Chinese + Ice Dragons"
+    elseif sel == "Chinese + Fire" then
+        return {
+            { kind = "Chinese", elem = "Chinese", isTwin = false, initPhase = 0 },
+            { kind = "Elder", elem = "Fire", isTwin = true, initPhase = math.pi * 0.65 },
+        }, "Chinese + Fire Dragons"
+    elseif sel == "Void + Ice" then
+        return {
+            { kind = "Chinese", elem = "ChineseVoid", isTwin = false, initPhase = 0 },
+            { kind = "Elder", elem = "Ice", isTwin = true, initPhase = math.pi * 0.65 },
+        }, "Void + Ice Dragons"
+    elseif sel == "Void + Fire" then
+        return {
+            { kind = "Chinese", elem = "ChineseVoid", isTwin = false, initPhase = 0 },
+            { kind = "Elder", elem = "Fire", isTwin = true, initPhase = math.pi * 0.65 },
+        }, "Void + Fire Dragons"
+    elseif sel == "Twin" then
+        return {
+            { kind = "Elder", elem = "Ice", isTwin = false, initPhase = 0 },
+            { kind = "Elder", elem = "Fire", isTwin = true, initPhase = math.pi * 0.65 },
+        }, "Twin Dragons (Ice + Fire)"
+    elseif sel == "Fire" then
+        return {
+            { kind = "Elder", elem = "Fire", isTwin = false, initPhase = 0 },
+        }, "Fire Dragon"
+    end
+    return {
+        { kind = "Elder", elem = "Ice", isTwin = false, initPhase = 0 },
+    }, "Ice Dragon"
 end
 
-function Hub:BuildDragonRig(modelObj, elemName, isTwin, initPhase)
+function Hub:LoadDragonTemplate(kind)
+    local cacheKey = (kind == "ChineseVoid") and "Chinese" or kind
+    self.State.DragonModelCache = self.State.DragonModelCache or {}
+    local cached = self.State.DragonModelCache[cacheKey]
+    if cached then
+        local okClone, cl = pcall(function() return cached:Clone() end)
+        if okClone and cl then
+            return cl
+        end
+        self.State.DragonModelCache[cacheKey] = nil
+    end
+    local ok, objs
+    if cacheKey == "Chinese" then
+        ok, objs = pcall(function() return game:GetObjects(CHINESE_DRAGON_MODEL_ID) end)
+        if not ok or type(objs) ~= "table" or #objs == 0 then
+            ok, objs = pcall(function() return game:GetObjects(CHINESE_VOID_MODEL_ID) end)
+        end
+    else
+        ok, objs = pcall(function() return game:GetObjects(ELDER_DRAGON_MODEL_ID) end)
+    end
+    if not ok or type(objs) ~= "table" or #objs == 0 then
+        return nil
+    end
+    local raw = objs[1]
+    for i = 2, #objs do
+        pcall(function() objs[i]:Destroy() end)
+    end
+    local tmpl = raw:Clone()
+    tmpl.Parent = nil
+    self.State.DragonModelCache[cacheKey] = tmpl
+    return raw
+end
+
+function Hub:BuildDragonRig(modelObj, elemName, isTwin, initPhase, dragonKind)
     local model = modelObj
-    model.Name = isTwin and "DynamicHub_ElderDragon_Twin" or "DynamicHub_ElderDragon_v2"
+    local bones = {}
+    for _, d in ipairs(model:GetDescendants()) do
+        if d:IsA("Bone") then bones[d.Name] = d end
+    end
+    local isChinese = (dragonKind == "Chinese") or (dragonKind == "ChineseVoid") or (bones["Spine_16"] ~= nil) or (bones["Whisker_L_01"] ~= nil)
+    local isVoidElem = (elemName == "ChineseVoid" or elemName == "ChineseVoidTwin")
+    if isChinese and isVoidElem then
+        model.Name = isTwin and "DynamicHub_ChineseVoid_Twin" or "DynamicHub_ChineseVoid_v2"
+    elseif isChinese then
+        model.Name = isTwin and "DynamicHub_ChineseDragon_Twin" or "DynamicHub_ChineseDragon_v2"
+    else
+        model.Name = isTwin and "DynamicHub_ElderDragon_Twin" or "DynamicHub_ElderDragon_v2"
+    end
+
     local meshSAMaps = {}
     for _, d in ipairs(model:GetDescendants()) do
         if d:IsA("BasePart") then
@@ -9054,15 +9268,10 @@ function Hub:BuildDragonRig(modelObj, elemName, isTwin, initPhase)
     local scale = math.clamp((self.Config.Values.DragonScale or 255) / 100, 0.35, 5.5)
     pcall(function() model:ScaleTo(scale) end)
 
-    local bones = {}
-    for _, d in ipairs(model:GetDescendants()) do
-        if d:IsA("Bone") then bones[d.Name] = d end
-    end
-
     local pivotCF = model:GetPivot()
     local headBone = bones["Head"]
     local jawBone = bones["Jaw"]
-    local tailBone = bones["Tail_01"] or bones["Pelvis"]
+    local tailBone = bones["Tail_01"] or bones["Pelvis"] or bones["Spine_10"] or bones["Spine_06"]
     local modelForward = Vector3.new(0, 0, -1)
     if headBone and tailBone then
         local diff = pivotCF:PointToObjectSpace(headBone.WorldPosition) - pivotCF:PointToObjectSpace(tailBone.WorldPosition)
@@ -9084,34 +9293,39 @@ function Hub:BuildDragonRig(modelObj, elemName, isTwin, initPhase)
         }
     end
 
-    local hostPart = model:FindFirstChild("Dragon_Body", true) or model:FindFirstChildWhichIsA("BasePart", true)
+    local hostPart = model:FindFirstChild("ChineseDragon_Body", true)
+        or model:FindFirstChild("Dragon_Body", true)
+        or model:FindFirstChildWhichIsA("BasePart", true)
+    local pawBoneNames = isChinese
+        and { "Leg_FL_Foot", "Leg_FR_Foot", "Leg_BL_Foot", "Leg_BR_Foot" }
+        or { "FrontFoot_L", "FrontFoot_R", "BackFoot_L", "BackFoot_R" }
     local pawEmitters = {}
     if hostPart then
-        for _, fn in ipairs({ "FrontFoot_L", "FrontFoot_R", "BackFoot_L", "BackFoot_R" }) do
+        for _, fn in ipairs(pawBoneNames) do
             local fb = bones[fn]
             if fb then
                 local att = Instance.new("Attachment")
                 att.Name = "PawFlame_" .. fn
                 att.Parent = hostPart
                 local lt = Instance.new("PointLight")
-                lt.Brightness = 1.35
-                lt.Range = 5.5 * scale
+                lt.Brightness = isChinese and 1.65 or 1.35
+                lt.Range = (isChinese and 7.0 or 5.5) * scale
                 lt.Parent = att
                 local pe = Instance.new("ParticleEmitter")
                 pe.Texture = "rbxasset://textures/particles/fire_main.dds"
                 pe.Size = NumberSequence.new({
-                    NumberSequenceKeypoint.new(0, 0.68 * scale),
-                    NumberSequenceKeypoint.new(0.55, 1.05 * scale),
+                    NumberSequenceKeypoint.new(0, (isChinese and 0.80 or 0.68) * scale),
+                    NumberSequenceKeypoint.new(0.55, (isChinese and 1.25 or 1.05) * scale),
                     NumberSequenceKeypoint.new(1, 0),
                 })
                 pe.Transparency = NumberSequence.new({
-                    NumberSequenceKeypoint.new(0, 0.25),
+                    NumberSequenceKeypoint.new(0, 0.22),
                     NumberSequenceKeypoint.new(1, 1),
                 })
                 pe.LightEmission = 1.0
                 pe.Lifetime = NumberRange.new(0.32, 0.58)
-                pe.Rate = 28
-                pe.Speed = NumberRange.new(1.5, 4.5)
+                pe.Rate = isChinese and 32 or 28
+                pe.Speed = NumberRange.new(1.5, 4.8)
                 pe.SpreadAngle = Vector2.new(180, 180)
                 pe.Parent = att
                 table.insert(pawEmitters, { bone = fb, att = att, emitter = pe, light = lt })
@@ -9119,8 +9333,133 @@ function Hub:BuildDragonRig(modelObj, elemName, isTwin, initPhase)
         end
     end
 
-    local headPart = model:FindFirstChild("Dragon_Head", true) or hostPart
-    local auraAtt, auraEmitter, mawAtt, mawLight, breathCoreEmitter, breathSmokeEmitter = nil, nil, nil, nil, nil, nil
+    -- Chinese Dragon exclusive celestial trails & golden cloud/qi spine emitters
+    local chineseCloudEmitters = {}
+    local chineseTrails = {}
+    if isChinese and hostPart then
+        for _, spec in ipairs({
+            { bone = "Spine_03", rate = 18, sz = 1.35, sparkRate = 14 },
+            { bone = "Spine_09", rate = 16, sz = 1.15, sparkRate = 14 },
+            { bone = "Spine_16", rate = 22, sz = 1.05, sparkRate = 22 },
+        }) do
+            local sb = bones[spec.bone]
+            if sb then
+                local att = Instance.new("Attachment")
+                att.Name = "CelestialQi_" .. spec.bone
+                att.Parent = hostPart
+                local mist = Instance.new("ParticleEmitter")
+                mist.Name = "QiMist"
+                mist.Texture = "rbxasset://textures/particles/smoke_main.dds"
+                mist.LightEmission = 0.72
+                mist.LightInfluence = 0.15
+                mist.Lifetime = NumberRange.new(0.65, 1.25)
+                mist.Rate = spec.rate
+                mist.Speed = NumberRange.new(1.0, 3.8)
+                mist.SpreadAngle = Vector2.new(180, 180)
+                mist.Rotation = NumberRange.new(0, 360)
+                mist.RotSpeed = NumberRange.new(-55, 55)
+                mist.Size = NumberSequence.new({
+                    NumberSequenceKeypoint.new(0, spec.sz * 0.45 * scale),
+                    NumberSequenceKeypoint.new(0.45, spec.sz * scale),
+                    NumberSequenceKeypoint.new(1, spec.sz * 1.45 * scale),
+                })
+                mist.Transparency = NumberSequence.new({
+                    NumberSequenceKeypoint.new(0, 0.62),
+                    NumberSequenceKeypoint.new(0.45, 0.74),
+                    NumberSequenceKeypoint.new(1, 1),
+                })
+                mist.Parent = att
+
+                local spark = Instance.new("ParticleEmitter")
+                spark.Name = "QiSparks"
+                spark.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+                spark.LightEmission = 1.0
+                spark.LightInfluence = 0
+                spark.Lifetime = NumberRange.new(0.55, 1.15)
+                spark.Rate = spec.sparkRate
+                spark.Speed = NumberRange.new(2.2, 6.5)
+                spark.SpreadAngle = Vector2.new(180, 180)
+                spark.Rotation = NumberRange.new(0, 360)
+                spark.RotSpeed = NumberRange.new(-120, 120)
+                spark.Size = NumberSequence.new({
+                    NumberSequenceKeypoint.new(0, 0.34 * scale),
+                    NumberSequenceKeypoint.new(0.6, 0.18 * scale),
+                    NumberSequenceKeypoint.new(1, 0),
+                })
+                spark.Transparency = NumberSequence.new({
+                    NumberSequenceKeypoint.new(0, 0.10),
+                    NumberSequenceKeypoint.new(1, 1),
+                })
+                spark.Parent = att
+
+                table.insert(chineseCloudEmitters, {
+                    bone = sb,
+                    att = att,
+                    mist = mist,
+                    spark = spark,
+                    baseSize = spec.sz,
+                })
+            end
+        end
+
+        for _, tSpec in ipairs({
+            { name = "TailRibbon", bone = "Spine_16", halfW = 0.62, life = 0.85, alpha0 = 0.18 },
+            { name = "BodyRibbon", bone = "Spine_07", halfW = 1.05, life = 0.62, alpha0 = 0.48 },
+        }) do
+            local tb = bones[tSpec.bone]
+            if tb then
+                local a0 = Instance.new("Attachment")
+                a0.Name = tSpec.name .. "_A0"
+                a0.Parent = hostPart
+                local a1 = Instance.new("Attachment")
+                a1.Name = tSpec.name .. "_A1"
+                a1.Parent = hostPart
+                local tr = Instance.new("Trail")
+                tr.Name = tSpec.name
+                tr.Attachment0 = a0
+                tr.Attachment1 = a1
+                tr.FaceCamera = true
+                tr.LightEmission = 0.92
+                tr.LightInfluence = 0
+                tr.Lifetime = tSpec.life
+                tr.MinLength = 0.35
+                tr.WidthScale = NumberSequence.new({
+                    NumberSequenceKeypoint.new(0.0, 1.0),
+                    NumberSequenceKeypoint.new(0.55, 0.68),
+                    NumberSequenceKeypoint.new(1.0, 0.0),
+                })
+                tr.Transparency = NumberSequence.new({
+                    NumberSequenceKeypoint.new(0.0, tSpec.alpha0),
+                    NumberSequenceKeypoint.new(0.5, math.min(0.95, tSpec.alpha0 + 0.32)),
+                    NumberSequenceKeypoint.new(1.0, 1.0),
+                })
+                tr.Parent = hostPart
+                table.insert(chineseTrails, {
+                    bone = tb,
+                    att0 = a0,
+                    att1 = a1,
+                    trail = tr,
+                    halfW = tSpec.halfW,
+                })
+            end
+        end
+    end
+
+    local headPart = model:FindFirstChild("ChineseDragon_Head", true)
+        or model:FindFirstChild("Dragon_Head", true)
+        or hostPart
+    local eyePart = model:FindFirstChild("ChineseDragon_Eyes_Neon", true)
+    local eyeLight = eyePart and eyePart:FindFirstChildWhichIsA("PointLight", true) or nil
+    if isChinese and eyePart and not eyeLight then
+        local eAtt = eyePart:FindFirstChild("EyeGlowAttachment") or Instance.new("Attachment", eyePart)
+        eyeLight = Instance.new("PointLight")
+        eyeLight.Name = "DragonEyeGlow"
+        eyeLight.Brightness = 2.2
+        eyeLight.Range = 14 * scale
+        eyeLight.Parent = eAtt
+    end
+
+    local auraAtt, auraEmitter, mawAtt, mawLight, breathCoreEmitter, breathSmokeEmitter, roarBurstEmitter = nil, nil, nil, nil, nil, nil, nil
     if headPart then
         auraAtt = Instance.new("Attachment")
         auraAtt.Name = "DragonAuraAtt"
@@ -9149,10 +9488,10 @@ function Hub:BuildDragonRig(modelObj, elemName, isTwin, initPhase)
         breathCoreEmitter.Name = "BreathCore"
         breathCoreEmitter.Enabled = false
         breathCoreEmitter.Size = NumberSequence.new({
-            NumberSequenceKeypoint.new(0.0, 0.36 * scale),
-            NumberSequenceKeypoint.new(0.35, 1.35 * scale),
-            NumberSequenceKeypoint.new(0.85, 2.75 * scale),
-            NumberSequenceKeypoint.new(1.0, 3.35 * scale),
+            NumberSequenceKeypoint.new(0.0, (isChinese and 0.22 or 0.36) * scale),
+            NumberSequenceKeypoint.new(0.35, (isChinese and 1.45 or 1.35) * scale),
+            NumberSequenceKeypoint.new(0.85, (isChinese and 2.95 or 2.75) * scale),
+            NumberSequenceKeypoint.new(1.0, (isChinese and 3.65 or 3.35) * scale),
         })
         breathCoreEmitter.Transparency = NumberSequence.new({
             NumberSequenceKeypoint.new(0.0, 0.08),
@@ -9162,9 +9501,9 @@ function Hub:BuildDragonRig(modelObj, elemName, isTwin, initPhase)
         breathCoreEmitter.LightEmission = 1.0
         breathCoreEmitter.LightInfluence = 0
         breathCoreEmitter.Lifetime = NumberRange.new(0.34, 0.62)
-        breathCoreEmitter.Rate = 95
-        breathCoreEmitter.Speed = NumberRange.new(18 * scale, 30 * scale)
-        breathCoreEmitter.SpreadAngle = Vector2.new(8, 8)
+        breathCoreEmitter.Rate = isChinese and 120 or 95
+        breathCoreEmitter.Speed = NumberRange.new((isChinese and 22 or 18) * scale, (isChinese and 36 or 30) * scale)
+        breathCoreEmitter.SpreadAngle = isChinese and Vector2.new(5.5, 5.5) or Vector2.new(8, 8)
         breathCoreEmitter.Rotation = NumberRange.new(0, 360)
         breathCoreEmitter.RotSpeed = NumberRange.new(-90, 90)
         breathCoreEmitter.EmissionDirection = Enum.NormalId.Front
@@ -9174,9 +9513,9 @@ function Hub:BuildDragonRig(modelObj, elemName, isTwin, initPhase)
         breathSmokeEmitter.Name = "BreathSmoke"
         breathSmokeEmitter.Enabled = false
         breathSmokeEmitter.Size = NumberSequence.new({
-            NumberSequenceKeypoint.new(0.0, 0.45 * scale),
-            NumberSequenceKeypoint.new(0.5, 2.05 * scale),
-            NumberSequenceKeypoint.new(1.0, 4.15 * scale),
+            NumberSequenceKeypoint.new(0.0, (isChinese and 0.28 or 0.45) * scale),
+            NumberSequenceKeypoint.new(0.5, (isChinese and 2.15 or 2.05) * scale),
+            NumberSequenceKeypoint.new(1.0, (isChinese and 4.25 or 4.15) * scale),
         })
         breathSmokeEmitter.Transparency = NumberSequence.new({
             NumberSequenceKeypoint.new(0.0, 0.32),
@@ -9186,17 +9525,46 @@ function Hub:BuildDragonRig(modelObj, elemName, isTwin, initPhase)
         breathSmokeEmitter.LightEmission = 0.72
         breathSmokeEmitter.LightInfluence = 0
         breathSmokeEmitter.Lifetime = NumberRange.new(0.45, 0.85)
-        breathSmokeEmitter.Rate = 65
-        breathSmokeEmitter.Speed = NumberRange.new(16 * scale, 26 * scale)
-        breathSmokeEmitter.SpreadAngle = Vector2.new(14, 14)
+        breathSmokeEmitter.Rate = isChinese and 75 or 65
+        breathSmokeEmitter.Speed = NumberRange.new((isChinese and 19 or 16) * scale, (isChinese and 31 or 26) * scale)
+        breathSmokeEmitter.SpreadAngle = isChinese and Vector2.new(11, 11) or Vector2.new(14, 14)
         breathSmokeEmitter.Rotation = NumberRange.new(0, 360)
         breathSmokeEmitter.RotSpeed = NumberRange.new(-65, 65)
         breathSmokeEmitter.EmissionDirection = Enum.NormalId.Front
         breathSmokeEmitter.Parent = mawAtt
+
+        if isChinese then
+            roarBurstEmitter = Instance.new("ParticleEmitter")
+            roarBurstEmitter.Name = "RoarQiBurst"
+            roarBurstEmitter.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+            roarBurstEmitter.Enabled = false
+            roarBurstEmitter.LightEmission = 1.0
+            roarBurstEmitter.LightInfluence = 0
+            roarBurstEmitter.Lifetime = NumberRange.new(0.42, 0.78)
+            roarBurstEmitter.Rate = 75
+            roarBurstEmitter.Speed = NumberRange.new(24 * scale, 40 * scale)
+            roarBurstEmitter.SpreadAngle = Vector2.new(15, 15)
+            roarBurstEmitter.Rotation = NumberRange.new(0, 360)
+            roarBurstEmitter.RotSpeed = NumberRange.new(-160, 160)
+            roarBurstEmitter.EmissionDirection = Enum.NormalId.Front
+            roarBurstEmitter.Size = NumberSequence.new({
+                NumberSequenceKeypoint.new(0.0, 0.65 * scale),
+                NumberSequenceKeypoint.new(0.5, 0.42 * scale),
+                NumberSequenceKeypoint.new(1.0, 0.0),
+            })
+            roarBurstEmitter.Transparency = NumberSequence.new({
+                NumberSequenceKeypoint.new(0.0, 0.0),
+                NumberSequenceKeypoint.new(0.7, 0.35),
+                NumberSequenceKeypoint.new(1.0, 1.0),
+            })
+            roarBurstEmitter.Parent = mawAtt
+        end
     end
 
     local rig = {
         Model = model,
+        Kind = isChinese and "Chinese" or "Elder",
+        IsChinese = isChinese,
         Element = elemName,
         IsTwin = isTwin == true,
         Scale = scale,
@@ -9210,16 +9578,26 @@ function Hub:BuildDragonRig(modelObj, elemName, isTwin, initPhase)
         JawFwdLocal = (jawBone and boneAxes["Jaw"]) and boneAxes["Jaw"].forward or ((headBone and boneAxes["Head"]) and boneAxes["Head"].forward or Vector3.new(0, 0, -1)),
         MeshSAMaps = meshSAMaps,
         PawEmitters = pawEmitters,
+        ChineseCloudEmitters = chineseCloudEmitters,
+        ChineseTrails = chineseTrails,
+        EyeLight = eyeLight,
         AuraAtt = auraAtt,
         AuraEmitter = auraEmitter,
         MawAtt = mawAtt,
         MawLight = mawLight,
         BreathCoreEmitter = breathCoreEmitter,
         BreathSmokeEmitter = breathSmokeEmitter,
+        RoarBurstEmitter = roarBurstEmitter,
         BreathEmitter = breathCoreEmitter,
         FlapPhase = initPhase or 0,
+        SwimPhase = initPhase or 0,
+        SmoothYawRate = 0,
+        SmoothPitchRate = 0,
+        HeadTrackYaw = 0,
+        HeadTrackPitch = 0,
         RoarEnd = 0,
         RoarAlpha = 0,
+        WasRoaring = false,
         CurrPos = nil,
         CurrLook = Vector3.new(0, 0, -1),
         CurrBank = 0,
@@ -9236,48 +9614,68 @@ end
 
 function Hub:ApplyRigTheme(rig, elem)
     if not rig or not rig.Model or not rig.Model.Parent then return end
-    elem = (elem == "Fire") and "Fire" or "Ice"
+    if rig.IsChinese then
+        if not (ELDER_DRAGON_THEMES[elem] and ELDER_DRAGON_THEMES[elem].isChinese) then
+            elem = "Chinese"
+        end
+    else
+        elem = (elem == "Fire") and "Fire" or "Ice"
+    end
     rig.Element = elem
-    local theme = ELDER_DRAGON_THEMES[elem]
+    local theme = ELDER_DRAGON_THEMES[elem] or ELDER_DRAGON_THEMES.Ice
+    if rig.IsChinese then
+        if elem == "ChineseVoid" or elem == "ChineseVoidTwin" then
+            rig.Model.Name = rig.IsTwin and "DynamicHub_ChineseVoid_Twin" or "DynamicHub_ChineseVoid_v2"
+        else
+            rig.Model.Name = rig.IsTwin and "DynamicHub_ChineseDragon_Twin" or "DynamicHub_ChineseDragon_v2"
+        end
+    else
+        rig.Model.Name = rig.IsTwin and "DynamicHub_ElderDragon_Twin" or "DynamicHub_ElderDragon_v2"
+    end
 
     for _, d in ipairs(rig.Model:GetDescendants()) do
         if d:IsA("MeshPart") then
-            local cmap = theme.maps[d.Name]
+            local cmap = theme.maps and theme.maps[d.Name]
             if cmap then
                 local meta = rig.MeshSAMaps and rig.MeshSAMaps[d]
                 local oldSA = d:FindFirstChildWhichIsA("SurfaceAppearance")
-                if oldSA then
-                    if not meta then
-                        meta = {
-                            NormalMap = oldSA.NormalMap,
-                            RoughnessMap = oldSA.RoughnessMap,
-                            MetalnessMap = oldSA.MetalnessMap,
-                            AlphaMode = oldSA.AlphaMode,
-                        }
-                        if rig.MeshSAMaps then rig.MeshSAMaps[d] = meta end
+                if oldSA and not meta then
+                    meta = {
+                        NormalMap = oldSA.NormalMap,
+                        RoughnessMap = oldSA.RoughnessMap,
+                        MetalnessMap = oldSA.MetalnessMap,
+                        AlphaMode = oldSA.AlphaMode,
+                    }
+                    if rig.MeshSAMaps then rig.MeshSAMaps[d] = meta end
+                end
+                if not oldSA or oldSA.ColorMap ~= cmap then
+                    if oldSA then pcall(function() oldSA:Destroy() end) end
+                    local freshSA = Instance.new("SurfaceAppearance")
+                    freshSA.ColorMap = cmap
+                    if meta then
+                        if meta.NormalMap and meta.NormalMap ~= "" then freshSA.NormalMap = meta.NormalMap end
+                        if meta.RoughnessMap and meta.RoughnessMap ~= "" then freshSA.RoughnessMap = meta.RoughnessMap end
+                        if meta.MetalnessMap and meta.MetalnessMap ~= "" then freshSA.MetalnessMap = meta.MetalnessMap end
+                        if meta.AlphaMode ~= nil then freshSA.AlphaMode = meta.AlphaMode end
                     end
-                    pcall(function() oldSA:Destroy() end)
+                    freshSA.Parent = d
                 end
-                local freshSA = Instance.new("SurfaceAppearance")
-                freshSA.ColorMap = cmap
-                if meta then
-                    if meta.NormalMap and meta.NormalMap ~= "" then freshSA.NormalMap = meta.NormalMap end
-                    if meta.RoughnessMap and meta.RoughnessMap ~= "" then freshSA.RoughnessMap = meta.RoughnessMap end
-                    if meta.MetalnessMap and meta.MetalnessMap ~= "" then freshSA.MetalnessMap = meta.MetalnessMap end
-                    if meta.AlphaMode ~= nil then freshSA.AlphaMode = meta.AlphaMode end
-                end
-                freshSA.Parent = d
             end
-            if d.Name == "Dragon_Core_Neon" or d.Name == "Dragon_IceCore_Neon" then
+            if d.Name == "Dragon_Core_Neon" or d.Name == "Dragon_IceCore_Neon" or d.Name == "ChineseDragon_Eyes_Neon" then
                 d.Material = Enum.Material.Neon
                 d.Color = theme.neon
                 d.CastShadow = false
-            elseif d.Name == "Dragon_Pupils" then
+            elseif d.Name == "Dragon_Pupils" or d.Name == "ChineseDragon_Pupils" then
                 d.Material = Enum.Material.SmoothPlastic
                 d.Color = theme.pupil or Color3.fromRGB(6, 7, 10)
                 d.CastShadow = false
             end
         end
+    end
+
+    if rig.EyeLight then
+        rig.EyeLight.Color = theme.lightCol
+        rig.EyeLight.Range = 14 * (rig.Scale or 2.55)
     end
 
     local showFlames = self.Config.Toggles.DragonPawFlames ~= false
@@ -9296,7 +9694,7 @@ function Hub:ApplyRigTheme(rig, elem)
         rig.AuraEmitter.Texture = theme.auraTex
         rig.AuraEmitter.Color = ColorSequence.new(theme.flameStart, theme.flameEnd)
         rig.AuraEmitter.LightEmission = 0.9
-        rig.AuraEmitter.Rate = 26
+        rig.AuraEmitter.Rate = rig.IsChinese and 30 or 26
         rig.AuraEmitter.Speed = NumberRange.new(1.2, 5.2)
         rig.AuraEmitter.Lifetime = NumberRange.new(0.9, 1.7)
         rig.AuraEmitter.RotSpeed = NumberRange.new(-40, 40)
@@ -9305,6 +9703,23 @@ function Hub:ApplyRigTheme(rig, elem)
             NumberSequenceKeypoint.new(1, 0),
         })
         pcall(function() rig.AuraEmitter:Clear() end)
+    end
+
+    for _, item in ipairs(rig.ChineseCloudEmitters or {}) do
+        item.mist.Color = ColorSequence.new(theme.cloudStart or theme.flameStart, theme.cloudEnd or theme.flameEnd)
+        item.mist.Enabled = showAura
+        item.spark.Color = ColorSequence.new(theme.flameStart, theme.flameEnd)
+        item.spark.Enabled = showAura
+        pcall(function() item.mist:Clear(); item.spark:Clear() end)
+    end
+    for _, item in ipairs(rig.ChineseTrails or {}) do
+        item.trail.Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0.0, theme.trailStart or theme.flameStart),
+            ColorSequenceKeypoint.new(0.45, theme.trailMid or theme.breathMid),
+            ColorSequenceKeypoint.new(1.0, theme.trailEnd or theme.flameEnd),
+        })
+        item.trail.Enabled = showAura
+        pcall(function() item.trail:Clear() end)
     end
 
     if rig.BreathCoreEmitter then
@@ -9325,27 +9740,43 @@ function Hub:ApplyRigTheme(rig, elem)
         })
         pcall(function() rig.BreathSmokeEmitter:Clear() end)
     end
+    if rig.RoarBurstEmitter then
+        rig.RoarBurstEmitter.Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0.0, theme.flameStart),
+            ColorSequenceKeypoint.new(0.5, theme.breathCoreMid),
+            ColorSequenceKeypoint.new(1.0, theme.flameEnd),
+        })
+        pcall(function() rig.RoarBurstEmitter:Clear() end)
+    end
     if rig.MawLight then
         rig.MawLight.Color = theme.lightCol
     end
 end
 
-function Hub:CleanupElderDragon()
+function Hub:CleanupElderDragon(clearCache)
+    self.State.DragonLoadToken = (self.State.DragonLoadToken or 0) + 1
     if self.State.DragonDrawActive then
         pcall(function() self:StopDragonDrawPath(false) end)
     end
     local st = self.State.DragonState
-    if not st then return end
-    if st.RenderConn then pcall(function() st.RenderConn:Disconnect() end) st.RenderConn = nil end
-    if st.InputConn then pcall(function() st.InputConn:Disconnect() end) st.InputConn = nil end
-    local oldPath = self.Services.Workspace:FindFirstChild("DynamicHub_DragonFlightPath")
-    if oldPath then pcall(function() oldPath:Destroy() end) end
-    for _, rig in ipairs(st.Rigs or {}) do
-        self:DestroyDragonRig(rig)
+    if st then
+        if st.RenderConn then pcall(function() st.RenderConn:Disconnect() end) st.RenderConn = nil end
+        if st.InputConn then pcall(function() st.InputConn:Disconnect() end) st.InputConn = nil end
+        local oldPath = self.Services.Workspace:FindFirstChild("DynamicHub_DragonFlightPath")
+        if oldPath then pcall(function() oldPath:Destroy() end) end
+        for _, rig in ipairs(st.Rigs or {}) do
+            self:DestroyDragonRig(rig)
+        end
+        if st.Model then pcall(function() st.Model:Destroy() end) st.Model = nil end
+        if st.Template then pcall(function() st.Template:Destroy() end) st.Template = nil end
+        self.State.DragonState = nil
     end
-    if st.Model then pcall(function() st.Model:Destroy() end) st.Model = nil end
-    if st.Template then pcall(function() st.Template:Destroy() end) st.Template = nil end
-    self.State.DragonState = nil
+    if clearCache and self.State.DragonModelCache then
+        for k, tmpl in pairs(self.State.DragonModelCache) do
+            pcall(function() tmpl:Destroy() end)
+            self.State.DragonModelCache[k] = nil
+        end
+    end
     pcall(function()
         if getgenv and getgenv().TriggerDynamicDragonRoar then
             getgenv().TriggerDynamicDragonRoar = nil
@@ -9359,6 +9790,9 @@ function Hub:TriggerElderDragonRoar(duration)
     local endAt = os.clock() + (tonumber(duration) or 1.6)
     for _, rig in ipairs(st.Rigs or {}) do
         rig.RoarEnd = endAt
+        if rig.IsChinese and rig.RoarBurstEmitter then
+            pcall(function() rig.RoarBurstEmitter:Emit(28) end)
+        end
     end
 end
 
@@ -9372,30 +9806,51 @@ function Hub:RescaleElderDragon()
             rig.Scale = scale
             pcall(function() rig.Model:ScaleTo(scale) end)
             for _, item in ipairs(rig.PawEmitters or {}) do
-                local sz = 1.05 * scale
+                local sz = (rig.IsChinese and 1.25 or 1.05) * scale
                 item.emitter.Size = NumberSequence.new({
                     NumberSequenceKeypoint.new(0, sz * 0.65),
                     NumberSequenceKeypoint.new(0.55, sz),
                     NumberSequenceKeypoint.new(1, 0),
                 })
-                item.light.Range = 5.5 * scale
+                item.light.Range = (rig.IsChinese and 7.0 or 5.5) * scale
+            end
+            for _, item in ipairs(rig.ChineseCloudEmitters or {}) do
+                local bs = item.baseSize or 1.2
+                item.mist.Size = NumberSequence.new({
+                    NumberSequenceKeypoint.new(0, bs * 0.45 * scale),
+                    NumberSequenceKeypoint.new(0.45, bs * scale),
+                    NumberSequenceKeypoint.new(1, bs * 1.45 * scale),
+                })
+                item.spark.Size = NumberSequence.new({
+                    NumberSequenceKeypoint.new(0, 0.34 * scale),
+                    NumberSequenceKeypoint.new(0.6, 0.18 * scale),
+                    NumberSequenceKeypoint.new(1, 0),
+                })
             end
             if rig.BreathCoreEmitter then
                 rig.BreathCoreEmitter.Size = NumberSequence.new({
-                    NumberSequenceKeypoint.new(0.0, 0.36 * scale),
-                    NumberSequenceKeypoint.new(0.35, 1.35 * scale),
-                    NumberSequenceKeypoint.new(0.85, 2.75 * scale),
-                    NumberSequenceKeypoint.new(1.0, 3.35 * scale),
+                    NumberSequenceKeypoint.new(0.0, (rig.IsChinese and 0.22 or 0.36) * scale),
+                    NumberSequenceKeypoint.new(0.35, (rig.IsChinese and 1.45 or 1.35) * scale),
+                    NumberSequenceKeypoint.new(0.85, (rig.IsChinese and 2.95 or 2.75) * scale),
+                    NumberSequenceKeypoint.new(1.0, (rig.IsChinese and 3.65 or 3.35) * scale),
                 })
-                rig.BreathCoreEmitter.Speed = NumberRange.new(18 * scale, 30 * scale)
+                rig.BreathCoreEmitter.Speed = NumberRange.new((rig.IsChinese and 22 or 18) * scale, (rig.IsChinese and 36 or 30) * scale)
             end
             if rig.BreathSmokeEmitter then
                 rig.BreathSmokeEmitter.Size = NumberSequence.new({
-                    NumberSequenceKeypoint.new(0.0, 0.45 * scale),
-                    NumberSequenceKeypoint.new(0.5, 2.05 * scale),
-                    NumberSequenceKeypoint.new(1.0, 4.15 * scale),
+                    NumberSequenceKeypoint.new(0.0, (rig.IsChinese and 0.28 or 0.45) * scale),
+                    NumberSequenceKeypoint.new(0.5, (rig.IsChinese and 2.15 or 2.05) * scale),
+                    NumberSequenceKeypoint.new(1.0, (rig.IsChinese and 4.25 or 4.15) * scale),
                 })
-                rig.BreathSmokeEmitter.Speed = NumberRange.new(16 * scale, 26 * scale)
+                rig.BreathSmokeEmitter.Speed = NumberRange.new((rig.IsChinese and 19 or 16) * scale, (rig.IsChinese and 31 or 26) * scale)
+            end
+            if rig.RoarBurstEmitter then
+                rig.RoarBurstEmitter.Size = NumberSequence.new({
+                    NumberSequenceKeypoint.new(0.0, 0.65 * scale),
+                    NumberSequenceKeypoint.new(0.5, 0.42 * scale),
+                    NumberSequenceKeypoint.new(1.0, 0.0),
+                })
+                rig.RoarBurstEmitter.Speed = NumberRange.new(24 * scale, 40 * scale)
             end
             if rig.AuraEmitter then
                 rig.AuraEmitter.Size = NumberSequence.new({
@@ -9406,37 +9861,132 @@ function Hub:RescaleElderDragon()
             if rig.MawLight then
                 rig.MawLight.Range = 16 * scale
             end
+            if rig.EyeLight then
+                rig.EyeLight.Range = 14 * scale
+            end
         end
     end
 end
 
 function Hub:UpdateElderDragonTheme()
     local st = self.State.DragonState
-    if not st or not st.Template then return end
-    local primaryElem, wantTwin = dragonResolveElements(self.Config.Values.DragonElement)
-
-    if st.Rigs[1] then
-        self:ApplyRigTheme(st.Rigs[1], primaryElem)
-    end
-    if wantTwin then
-        if #st.Rigs < 2 then
-            local twinRig = self:BuildDragonRig(st.Template:Clone(), "Fire", true, math.pi * 0.65)
-            if st.Rigs[1] and st.Rigs[1].CurrPos then
-                twinRig.CurrPos = st.Rigs[1].CurrPos + Vector3.new(14, 2, 0)
-                twinRig.CurrLook = st.Rigs[1].CurrLook
-                twinRig.Transitioning = true
+    if not st then return end
+    if not st.Rigs or not st.Rigs[1] or not st.Rigs[1].Model or not st.Rigs[1].Model.Parent then
+        task.spawn(function()
+            if self.Config.Toggles.ElderDragon then
+                self:ApplyElderDragon(true)
             end
-            table.insert(st.Rigs, twinRig)
-            self:ShowNotification("ELDER DRAGON", "Twin Dragons (Ice + Fire) active!", Color3.fromRGB(255, 165, 95), 2.0)
-        else
-            self:ApplyRigTheme(st.Rigs[2], "Fire")
+        end)
+        return
+    end
+
+    local sel = self.Config.Values.DragonElement or "Ice"
+    local elemChanged = (st.LastElement ~= sel)
+    st.LastElement = sel
+    st.SwitchToken = (st.SwitchToken or 0) + 1
+    local switchTok = st.SwitchToken
+    local loadTok = self.State.DragonLoadToken
+
+    local specs, label = dragonResolveSpecs(sel)
+    local function getNotifyColor(primaryRig)
+        if not primaryRig then return Color3.fromRGB(95, 215, 255) end
+        if primaryRig.Element == "ChineseVoid" or primaryRig.Element == "ChineseVoidTwin" then
+            return Color3.fromRGB(195, 110, 255)
+        elseif primaryRig.IsChinese then
+            return Color3.fromRGB(255, 205, 85)
+        elseif primaryRig.Element == "Fire" then
+            return Color3.fromRGB(255, 138, 65)
         end
-    else
-        while #st.Rigs > 1 do
-            local extra = table.remove(st.Rigs)
-            self:DestroyDragonRig(extra)
+        return Color3.fromRGB(95, 215, 255)
+    end
+
+    -- 1. Synchronously update every rig whose mesh family already matches (instant 0-frame swap!)
+    local missingKinds = {}
+    local seenMissing = {}
+    local cache = self.State.DragonModelCache or {}
+    for i = 1, math.min(#st.Rigs, #specs) do
+        local rig = st.Rigs[i]
+        local sp = specs[i]
+        if rig and rig.Model and rig.Model.Parent and rig.Kind == sp.kind then
+            rig.IsTwin = sp.isTwin == true
+            self:ApplyRigTheme(rig, sp.elem)
+        elseif not cache[sp.kind] and not seenMissing[sp.kind] then
+            seenMissing[sp.kind] = true
+            table.insert(missingKinds, sp.kind)
         end
     end
+    for i = #st.Rigs + 1, #specs do
+        local sp = specs[i]
+        if not cache[sp.kind] and not seenMissing[sp.kind] then
+            seenMissing[sp.kind] = true
+            table.insert(missingKinds, sp.kind)
+        end
+    end
+
+    -- 2. Immediately trim any extra rigs
+    while #st.Rigs > #specs do
+        local extra = table.remove(st.Rigs)
+        self:DestroyDragonRig(extra)
+    end
+
+    local function applySlotSwaps()
+        for i, sp in ipairs(specs) do
+            local existing = st.Rigs[i]
+            if existing and existing.Model and existing.Model.Parent and existing.Kind == sp.kind then
+                existing.IsTwin = sp.isTwin == true
+                self:ApplyRigTheme(existing, sp.elem)
+            else
+                local rawModel = self:LoadDragonTemplate(sp.kind)
+                if rawModel then
+                    local newRig = self:BuildDragonRig(rawModel, sp.elem, sp.isTwin, sp.initPhase, sp.kind)
+                    if existing then
+                        newRig.CurrPos = existing.CurrPos
+                        newRig.CurrLook = existing.CurrLook
+                        newRig.CurrBank = existing.CurrBank
+                        newRig.FlapPhase = existing.FlapPhase
+                        newRig.SwimPhase = existing.SwimPhase
+                        newRig.RoarEnd = existing.RoarEnd
+                        newRig.RoarAlpha = existing.RoarAlpha
+                        newRig.Transitioning = existing.Transitioning
+                        self:DestroyDragonRig(existing)
+                    elseif st.Rigs[1] and st.Rigs[1].CurrPos then
+                        newRig.CurrPos = st.Rigs[1].CurrPos + Vector3.new(14, 2, 0)
+                        newRig.CurrLook = st.Rigs[1].CurrLook
+                        newRig.Transitioning = true
+                    end
+                    st.Rigs[i] = newRig
+                end
+            end
+        end
+        if st.Rigs[1] then
+            st.Model = st.Rigs[1].Model
+            st.Scale = st.Rigs[1].Scale
+        end
+        if elemChanged and label then
+            self:ShowNotification("ELDER DRAGON", label .. " active!", getNotifyColor(st.Rigs[1]), 1.8)
+        end
+    end
+
+    -- 3. All required templates already cached -> swap synchronously right now (zero yield, zero flicker)
+    if #missingKinds == 0 then
+        applySlotSwaps()
+        return
+    end
+
+    -- 4. Missing mesh family template -> fetch in background while keeping current dragon alive, then swap atomically
+    task.spawn(function()
+        for _, kind in ipairs(missingKinds) do
+            local tmp = self:LoadDragonTemplate(kind)
+            if tmp then pcall(function() tmp:Destroy() end) end
+            if loadTok ~= self.State.DragonLoadToken or switchTok ~= st.SwitchToken or self.State.DragonState ~= st or not self.Config.Toggles.ElderDragon then
+                return
+            end
+        end
+        if loadTok ~= self.State.DragonLoadToken or switchTok ~= st.SwitchToken or self.State.DragonState ~= st or not self.Config.Toggles.ElderDragon then
+            return
+        end
+        applySlotSwaps()
+    end)
 end
 
 function Hub:GetDragonArenaInfo(originPos)
@@ -9588,6 +10138,16 @@ function Hub:GetDragonOrbitPoint(originPos, tNorm, mode, radius, height, arenaHe
             math.sin(a) * radius,
             height + math.sin(a * 2) * 4.5,
             math.sin(a) * math.cos(a) * radius * 0.95
+        )
+    elseif mode == "Coil Spiral" then
+        local coilR = math.max(9.5, radius * 0.56)
+        local vSpan = math.max(7.5, height * 0.58)
+        local coilA = a * 2
+        local rPulse = coilR * (0.86 + 0.14 * math.cos(a * 2))
+        return originPos + Vector3.new(
+            math.cos(coilA) * rPulse,
+            math.max(4.5, height * 0.62 + math.sin(a) * vSpan),
+            math.sin(coilA) * rPulse
         )
     elseif mode == "Arena Circle" then
         local arenaCenter, floorY, maxR = self:GetDragonArenaInfo(originPos)
@@ -10015,31 +10575,46 @@ function Hub:StartDragonDrawPath()
 end
 
 function Hub:ApplyElderDragon(enable)
-    self:CleanupElderDragon()
+    self:CleanupElderDragon(false)
     if not enable then return end
+    local loadTok = self.State.DragonLoadToken
 
-    local ok, objs = pcall(function()
-        return game:GetObjects(ELDER_DRAGON_MODEL_ID)
-    end)
-    if not ok or not objs or #objs == 0 then
-        self:ShowNotification("ELDER DRAGON", "Could not load dragon model (check public asset access)", Color3.fromRGB(255, 95, 95), 3.5)
-        self.Config.Toggles.ElderDragon = false
-        if self.Controls.Toggles["ElderDragon"] then pcall(self.Controls.Toggles["ElderDragon"], false, true) end
-        return
+    local selectedElem = self.Config.Values.DragonElement or "Ice"
+    local specs, summonLabel = dragonResolveSpecs(selectedElem)
+    local rigs = {}
+    for _, sp in ipairs(specs) do
+        local rawModel = self:LoadDragonTemplate(sp.kind)
+        if loadTok ~= self.State.DragonLoadToken or not self.Config.Toggles.ElderDragon then
+            if rawModel then pcall(function() rawModel:Destroy() end) end
+            for _, r in ipairs(rigs) do self:DestroyDragonRig(r) end
+            return
+        end
+        if not rawModel then
+            for _, r in ipairs(rigs) do self:DestroyDragonRig(r) end
+            self:ShowNotification("ELDER DRAGON", "Could not load " .. sp.kind .. " dragon model (check asset access)", Color3.fromRGB(255, 95, 95), 3.5)
+            self.Config.Toggles.ElderDragon = false
+            if self.Controls.Toggles["ElderDragon"] then pcall(self.Controls.Toggles["ElderDragon"], false, true) end
+            return
+        end
+        local rig = self:BuildDragonRig(rawModel, sp.elem, sp.isTwin, sp.initPhase, sp.kind)
+        table.insert(rigs, rig)
     end
-
-    local rawModel = objs[1]
-    local template = rawModel:Clone()
-    template.Parent = nil
 
     task.spawn(function()
         pcall(function()
             local preloadList = {}
-            for _, tName in ipairs({ "Ice", "Fire" }) do
-                for _, cid in pairs(ELDER_DRAGON_THEMES[tName].maps) do
-                    local dcl = Instance.new("Decal")
-                    dcl.Texture = cid
-                    table.insert(preloadList, dcl)
+            local seenId = {}
+            for _, tName in ipairs({ "Ice", "Fire", "Chinese", "ChineseVoid" }) do
+                local tData = ELDER_DRAGON_THEMES[tName]
+                if tData and tData.maps then
+                    for _, cid in pairs(tData.maps) do
+                        if not seenId[cid] then
+                            seenId[cid] = true
+                            local dcl = Instance.new("Decal")
+                            dcl.Texture = cid
+                            table.insert(preloadList, dcl)
+                        end
+                    end
                 end
             end
             self.Services.ContentProvider:PreloadAsync(preloadList)
@@ -10047,22 +10622,15 @@ function Hub:ApplyElderDragon(enable)
         end)
     end)
 
-    local primaryElem, wantTwin = dragonResolveElements(self.Config.Values.DragonElement)
-    local primaryRig = self:BuildDragonRig(rawModel, primaryElem, false, 0)
-    local rigs = { primaryRig }
-
-    if wantTwin then
-        local twinRig = self:BuildDragonRig(template:Clone(), "Fire", true, math.pi * 0.65)
-        table.insert(rigs, twinRig)
-    end
-
+    local primaryRig = rigs[1]
     local st = {
-        Template = template,
         Rigs = rigs,
         Model = primaryRig.Model,
         Scale = primaryRig.Scale,
         StartClock = os.clock(),
         PathPhase = 0,
+        LastElement = selectedElem,
+        SwitchToken = 0,
         LastMode = self.Config.Values.DragonFlightMode or "Hover Behind",
         LastPreset = self.Config.Values.DragonPathPreset or "Custom Points",
         ArenaCache = nil,
@@ -10098,27 +10666,43 @@ function Hub:ApplyElderDragon(enable)
         b.Transform = cf
     end
 
+    local function findActiveBallPos()
+        local ballsFolder = self.Services.Workspace:FindFirstChild("Balls")
+        if not ballsFolder then return nil end
+        for _, b in ipairs(ballsFolder:GetChildren()) do
+            if b:IsA("BasePart") and b:GetAttribute("realBall") ~= false then
+                return b.Position
+            end
+        end
+        return nil
+    end
+
     local FLAP_FREQ = 2.85 -- Constant calm natural wingbeat (independent of Flight Speed slider; zero phase jumps!)
 
-    local function stepRig(rig, dt, t, speedMul, radius, height, arenaHeight, mode, root, phaseOff, mapFloorY)
+    local function stepRig(rig, dt, t, speedMul, radius, height, arenaHeight, mode, root, phaseOff, mapFloorY, ballPos)
         if not rig or not rig.Model or not rig.Model.Parent then return end
         rig.FlapPhase = (rig.FlapPhase or 0) + dt * FLAP_FREQ
         local ph = rig.FlapPhase
-        local bob = math.sin(ph) * (0.85 * rig.Scale) + math.sin(t * 0.8 + phaseOff * math.pi) * 1.1
+        local bob = rig.IsChinese
+            and (math.sin(t * 2.15 + phaseOff * math.pi) * (0.65 * rig.Scale) + math.sin(t * 0.95 + phaseOff * math.pi) * 0.95)
+            or (math.sin(ph) * (0.85 * rig.Scale) + math.sin(t * 0.8 + phaseOff * math.pi) * 1.1)
 
         local targetPos, desiredLook
         if mode == "Hover Behind" then
             local lookFlat = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z)
             lookFlat = (lookFlat.Magnitude > 0.05) and lookFlat.Unit or Vector3.new(0, 0, -1)
             local rightFlat = lookFlat:Cross(Vector3.yAxis).Unit
-            local backDist = math.max(8, radius * 0.55)
+            local backDist = rig.IsChinese and math.max(10, radius * 0.62) or math.max(8, radius * 0.55)
             local sideOff = 0
             if #st.Rigs >= 2 then
                 local spread = math.max(10, rig.Scale * 5.2)
                 sideOff = rig.IsTwin and spread or -spread
+            elseif rig.IsChinese then
+                -- Subtle figure-8 floating drift behind the player while coiled
+                sideOff = math.sin(t * 0.72) * math.min(5.5, rig.Scale * 2.1)
             end
             targetPos = root.Position - lookFlat * backDist + rightFlat * sideOff + Vector3.new(0, height + bob, 0)
-            desiredLook = (lookFlat + (sideOff ~= 0 and (rightFlat * (rig.IsTwin and -0.14 or 0.14)) or Vector3.zero)).Unit
+            desiredLook = (lookFlat + (sideOff ~= 0 and (rightFlat * (rig.IsTwin and -0.14 or (rig.IsChinese and -sideOff * 0.025 or 0.14))) or Vector3.zero)).Unit
         else
             local tn = (st.PathPhase + phaseOff) % 1
             local tnNext = (tn + 0.015) % 1
@@ -10144,7 +10728,9 @@ function Hub:ApplyElderDragon(enable)
         local toTarget = targetPos - rig.CurrPos
         local dist = toTarget.Magnitude
         local prevYaw = dragonHorizontalAngle(rig.CurrLook)
+        local prevPitch = math.asin(math.clamp(rig.CurrLook.Y, -1, 1))
         local targetBank = 0
+        local instYawRate = 0
 
         if rig.Transitioning or dist > 26 then
             local steerDir = (dist > 0.5) and toTarget.Unit or desiredLook
@@ -10152,6 +10738,7 @@ function Hub:ApplyElderDragon(enable)
             rig.CurrLook = dragonRotateTowardDir(rig.CurrLook, steerDir, maxTurn)
 
             local newYaw = dragonHorizontalAngle(rig.CurrLook)
+            instYawRate = dragonWrapAngle(newYaw - prevYaw) / dt
             local yawErr = dragonWrapAngle(dragonHorizontalAngle(steerDir) - newYaw)
             targetBank = math.clamp(yawErr * 0.9, math.rad(-42), math.rad(42))
 
@@ -10169,69 +10756,228 @@ function Hub:ApplyElderDragon(enable)
             local maxTurn = (mode == "Hover Behind" and 3.8 or 4.8) * math.max(0.7, speedMul) * dt
             rig.CurrLook = dragonRotateTowardDir(rig.CurrLook, desiredLook, maxTurn)
             local newYaw = dragonHorizontalAngle(rig.CurrLook)
-            local yawRate = dragonWrapAngle(newYaw - prevYaw) / dt
+            instYawRate = dragonWrapAngle(newYaw - prevYaw) / dt
             if mode == "Hover Behind" then
-                targetBank = math.clamp(yawRate * 0.16, math.rad(-18), math.rad(18))
+                targetBank = math.clamp(instYawRate * 0.16, math.rad(-18), math.rad(18))
             else
-                targetBank = math.clamp(yawRate * 0.36, math.rad(-34), math.rad(34))
+                targetBank = math.clamp(instYawRate * 0.36, math.rad(-34), math.rad(34))
             end
             local followAlpha = math.clamp(dt * (mode == "Hover Behind" and 4.2 or 6.5), 0, 1)
             rig.CurrPos = rig.CurrPos:Lerp(targetPos, followAlpha)
         end
 
+        local newPitch = math.asin(math.clamp(rig.CurrLook.Y, -1, 1))
+        local instPitchRate = (newPitch - prevPitch) / dt
+
         if minSafeY and rig.CurrPos.Y < minSafeY then
             rig.CurrPos = Vector3.new(rig.CurrPos.X, minSafeY, rig.CurrPos.Z)
         end
 
-        rig.CurrBank = rig.CurrBank + (targetBank - rig.CurrBank) * math.clamp(dt * 6.0, 0, 1)
+        local bankScale = rig.IsChinese and 0.65 or 1.0
+        rig.CurrBank = rig.CurrBank + (targetBank * bankScale - rig.CurrBank) * math.clamp(dt * 6.0, 0, 1)
         local flightCF = CFrame.lookAt(rig.CurrPos, rig.CurrPos + rig.CurrLook, Vector3.yAxis)
             * CFrame.Angles(0, 0, rig.CurrBank)
             * rig.ForwardFixCF
         rig.Model:PivotTo(flightCF)
 
-        local s0 = math.sin(ph)
-        local s1 = math.sin(ph - 0.55)
-        local s2 = math.sin(ph - 0.95)
         local isHover = (mode == "Hover Behind") and (not rig.Transitioning) and (dist < 14)
-
-        for _, sfx in ipairs({ "L", "R" }) do
-            local aU = rig.BoneAxes["WingUpperArm_" .. sfx]
-            local side = aU and aU.sideSign or ((sfx == "L") and 1 or -1)
-            local flapAmp = rig.Transitioning and 1.15 or 1.0
-            setRigBone(rig, "WingShoulder_" .. sfx, 0, 0, -side * (5.0 * s0 * flapAmp))
-            setRigBone(rig, "WingUpperArm_" .. sfx, 0, 0, -side * (23.0 * s0 * flapAmp))
-            setRigBone(rig, "WingForearm_" .. sfx,  0, 0, -side * (16.0 * s1 * flapAmp))
-            for _, fn in ipairs({ "WingFinger1A", "WingFinger1B", "WingFinger2", "WingFinger3", "WingFinger4" }) do
-                setRigBone(rig, fn .. "_" .. sfx, 0, 0, -side * (5.5 * s2 * flapAmp))
-            end
-            if isHover then
-                setRigBone(rig, "FrontUpperLeg_" .. sfx, -18.0 + 4.0 * s0, 0, 0)
-                setRigBone(rig, "FrontLowerLeg_" .. sfx,  26.0, 0, 0)
-                setRigBone(rig, "BackThigh_" .. sfx,      14.0 - 4.0 * s0, 0, 0)
-                setRigBone(rig, "BackShin_" .. sfx,       22.0, 0, 0)
-            else
-                setRigBone(rig, "FrontUpperLeg_" .. sfx, 42.0, 0, 0)
-                setRigBone(rig, "FrontLowerLeg_" .. sfx, 28.0, 0, 0)
-                setRigBone(rig, "BackThigh_" .. sfx,     38.0, 0, 0)
-                setRigBone(rig, "BackShin_" .. sfx,      24.0, 0, 0)
-                setRigBone(rig, "BackAnkle_" .. sfx,     18.0, 0, 0)
-            end
-        end
-
         local targetRoar = (os.clock() < (rig.RoarEnd or 0)) and 1.0 or 0.0
         rig.RoarAlpha = rig.RoarAlpha + (targetRoar - rig.RoarAlpha) * math.clamp(dt * 10.0, 0, 1)
 
-        setRigBone(rig, "Spine_02", -3.0 * s0, 0, 0)
-        setRigBone(rig, "Chest",    -4.5 * s0 + (isHover and 8.0 or 0), 0, 0)
-        setRigBone(rig, "Neck_01",   3.0 * s1, 0, 0)
-        setRigBone(rig, "Neck_02",   2.0 * s1, 0, 0)
-        setRigBone(rig, "Head",     -4.5 * s2 + 12.0 * rig.RoarAlpha, 0, 0)
-        setRigBone(rig, "Jaw",     -(10.0 + 28.0 * rig.RoarAlpha), 0, 0)
+        if rig.IsChinese then
+            -- ================= IMPERIAL CHINESE DRAGON 37-BONE ANIMATION =================
+            local swimFreq = isHover and 2.55 or math.clamp(3.35 * (0.72 + 0.35 * speedMul), 2.7, 5.2)
+            rig.SwimPhase = (rig.SwimPhase or 0) + dt * swimFreq
+            local sp = rig.SwimPhase
 
-        for ti = 1, 7 do
-            local tw = math.sin(ph - ti * 0.48)
-            local sw = math.sin(t * 2.1 + phaseOff * math.pi - ti * 0.40)
-            setRigBone(rig, string.format("Tail_0%d", ti), -5.5 * tw, 5.5 * sw, 0)
+            rig.SmoothYawRate = rig.SmoothYawRate + (math.clamp(instYawRate, -3.5, 3.5) - rig.SmoothYawRate) * math.clamp(dt * 5.2, 0, 1)
+            rig.SmoothPitchRate = rig.SmoothPitchRate + (math.clamp(instPitchRate, -2.5, 2.5) - rig.SmoothPitchRate) * math.clamp(dt * 5.0, 0, 1)
+
+            local turnBendPerSeg = math.clamp(-rig.SmoothYawRate * 3.8, -8.5, 8.5)
+            local pitchBendPerSeg = math.clamp(-rig.SmoothPitchRate * 3.2, -5.0, 5.0)
+            local roarA = rig.RoarAlpha
+            local breathPulse = math.sin(t * 2.3 + phaseOff * math.pi)
+            local spine01Yaw = 0
+
+            for i = 1, 16 do
+                local nm = string.format("Spine_%02d", i)
+                local frac = (i - 1) / 15 -- 0 at neck/chest -> 1 at tail tip
+                local env = 0.28 + 0.72 * (frac * frac * 0.55 + frac * 0.45)
+
+                local yawAmp = isHover and (2.6 + frac * 8.2) or (3.6 + frac * 10.8)
+                local pitchAmp = isHover and (2.0 + frac * 4.4) or (2.4 + frac * 5.8)
+                local rollAmp = isHover and (1.4 + frac * 3.2) or (2.0 + frac * 5.2)
+
+                local yawWave = math.sin(sp - i * 0.46) * yawAmp
+                local pitchWave = math.sin(sp * 0.68 - i * 0.36) * pitchAmp
+                local rollWave = math.cos(sp - i * 0.44) * rollAmp
+
+                -- Regal coiled S-arch posture when hovering behind the player
+                local hoverArchPitch = 0
+                local hoverCoilYaw = 0
+                if isHover then
+                    if i <= 3 then
+                        hoverArchPitch = (4 - i) * 2.2 + breathPulse * 0.8
+                    elseif i <= 8 then
+                        hoverArchPitch = -2.2
+                    else
+                        hoverArchPitch = 1.4
+                    end
+                    hoverCoilYaw = math.sin(frac * math.pi * 2.0) * 4.2
+                end
+
+                -- Proud arched rearing chest during Roar
+                local roarArch = (i <= 4) and ((5 - i) * 2.2 * roarA) or 0
+                local turnCurve = turnBendPerSeg * (0.55 + 0.65 * env)
+                local pitchCurve = pitchBendPerSeg * (0.45 + 0.55 * env)
+
+                local finalYaw = yawWave + hoverCoilYaw + turnCurve
+                local finalPitch = pitchWave + hoverArchPitch + roarArch + pitchCurve
+                local finalRoll = rollWave + math.clamp(rig.SmoothYawRate * 2.4 * env, -7, 7)
+
+                if i == 1 then spine01Yaw = finalYaw end
+                setRigBone(rig, nm, finalPitch, finalYaw, finalRoll)
+            end
+
+            -- Subtle live gaze tracking toward active Blade Ball (clamped & smooth!)
+            local tgtHeadYaw, tgtHeadPitch = 0, 0
+            if ballPos and rig.HeadBone then
+                local headWorldPos = rig.HeadBone.TransformedWorldCFrame.Position
+                local toBall = ballPos - headWorldPos
+                if toBall.Magnitude > 3 and toBall.Magnitude < 260 then
+                    local worldFlatLook = Vector3.new(rig.CurrLook.X, 0, rig.CurrLook.Z)
+                    local worldFlatBall = Vector3.new(toBall.X, 0, toBall.Z)
+                    if worldFlatLook.Magnitude > 0.05 and worldFlatBall.Magnitude > 0.05 then
+                        local dy = dragonWrapAngle(dragonHorizontalAngle(worldFlatBall.Unit) - dragonHorizontalAngle(worldFlatLook.Unit))
+                        if math.abs(dy) < math.rad(82) then
+                            tgtHeadYaw = math.clamp(math.deg(dy) * 0.42, -20, 20)
+                            local dp = math.asin(math.clamp(toBall.Unit.Y, -1, 1)) - newPitch
+                            tgtHeadPitch = math.clamp(math.deg(dp) * 0.35, -12, 14)
+                        end
+                    end
+                end
+            end
+            rig.HeadTrackYaw = rig.HeadTrackYaw + (tgtHeadYaw - rig.HeadTrackYaw) * math.clamp(dt * 4.5, 0, 1)
+            rig.HeadTrackPitch = rig.HeadTrackPitch + (tgtHeadPitch - rig.HeadTrackPitch) * math.clamp(dt * 4.5, 0, 1)
+
+            local roarShake = math.sin(t * 36.0) * (1.8 * roarA)
+            local headPitch = (isHover and 5.5 or 1.5) + math.sin(sp - 0.3) * 2.6 + 15.0 * roarA + rig.HeadTrackPitch
+            local headYaw = -spine01Yaw * 0.65 + rig.HeadTrackYaw + roarShake
+            local headRoll = -math.cos(sp) * 2.5 + roarShake * 0.6
+            setRigBone(rig, "Head", headPitch, headYaw, headRoll)
+
+            local jawOpen = -(2.0 + 30.0 * roarA) + breathPulse * (1.6 * (1 - roarA)) + math.sin(t * 28.0) * (1.2 * roarA)
+            setRigBone(rig, "Jaw", jawOpen, 0, 0)
+
+            -- 6-Bone Silk Whisker Wind-Flutter Physics
+            local windFreq = isHover and 4.2 or math.clamp(5.8 * speedMul, 4.5, 9.0)
+            local windAmp = isHover and 1.0 or 1.38
+            for _, side in ipairs({ "L", "R" }) do
+                local b1 = rig.BoneAxes["Whisker_" .. side .. "_01"]
+                local s = b1 and b1.sideSign or ((side == "L") and 1 or -1)
+                local w1 = math.sin(t * windFreq + phaseOff * math.pi)
+                local w2 = math.sin(t * windFreq - 0.85 + phaseOff * math.pi) + 0.35 * math.sin(t * (windFreq * 1.75))
+                local w3 = math.sin(t * windFreq - 1.70 + phaseOff * math.pi) + 0.45 * math.cos(t * (windFreq * 2.1))
+                local turnSway = math.clamp(rig.SmoothYawRate * 4.5, -14, 14)
+
+                setRigBone(rig, "Whisker_" .. side .. "_01",
+                    (4.5 * w1 * windAmp) + 6.0 * roarA,
+                    s * (6.0 + 18.0 * roarA + 5.5 * w1 * windAmp) + turnSway * 0.5,
+                    s * (4.0 * w1))
+                setRigBone(rig, "Whisker_" .. side .. "_02",
+                    (9.0 * w2 * windAmp),
+                    s * (10.0 * w2 * windAmp + 8.0 * roarA) + turnSway * 0.8,
+                    s * (6.0 * w2))
+                setRigBone(rig, "Whisker_" .. side .. "_03",
+                    (14.0 * w3 * windAmp),
+                    s * (15.0 * w3 * windAmp) + turnSway,
+                    s * (8.0 * w3))
+            end
+
+            -- 12-Bone Celestial Aerial Swimming & Roar Claw Stance
+            for _, sfx in ipairs({ "L", "R" }) do
+                local side = (sfx == "L") and 1 or -1
+                local fPhase = sp + ((sfx == "L") and 0 or math.pi)
+                local bPhase = sp + ((sfx == "L") and math.pi or 0)
+                local fSw = math.sin(fPhase)
+                local bSw = math.sin(bPhase)
+
+                if isHover then
+                    local rearUp = -24.0 * roarA
+                    setRigBone(rig, "Leg_F" .. sfx .. "_Upper", -14.0 + 9.0 * fSw + rearUp, side * (8.0 + 12.0 * roarA), -side * (8.0 + 10.0 * roarA))
+                    setRigBone(rig, "Leg_F" .. sfx .. "_Lower",  24.0 - 8.0 * math.cos(fPhase) - 10.0 * roarA, 0, 0)
+                    setRigBone(rig, "Leg_F" .. sfx .. "_Foot",  -14.0 + 10.0 * fSw - 12.0 * roarA, 0, 0)
+
+                    setRigBone(rig, "Leg_B" .. sfx .. "_Upper",  16.0 + 8.0 * bSw, side * 6.0, -side * 6.0)
+                    setRigBone(rig, "Leg_B" .. sfx .. "_Lower",  22.0 + 6.0 * math.cos(bPhase), 0, 0)
+                    setRigBone(rig, "Leg_B" .. sfx .. "_Foot",  -16.0 + 8.0 * bSw, 0, 0)
+                else
+                    -- Sleek aerodynamic aerial swimming tuck
+                    setRigBone(rig, "Leg_F" .. sfx .. "_Upper",  26.0 + 14.0 * fSw - 22.0 * roarA, side * (6.0 + 10.0 * roarA), -side * 6.0)
+                    setRigBone(rig, "Leg_F" .. sfx .. "_Lower",  30.0 - 10.0 * math.cos(fPhase), 0, 0)
+                    setRigBone(rig, "Leg_F" .. sfx .. "_Foot",  -18.0 + 12.0 * fSw, 0, 0)
+
+                    setRigBone(rig, "Leg_B" .. sfx .. "_Upper",  34.0 + 12.0 * bSw, side * 5.0, -side * 5.0)
+                    setRigBone(rig, "Leg_B" .. sfx .. "_Lower",  26.0 + 8.0 * math.cos(bPhase), 0, 0)
+                    setRigBone(rig, "Leg_B" .. sfx .. "_Foot",  -22.0 + 10.0 * bSw, 0, 0)
+                end
+            end
+
+            -- Sync celestial spine clouds & ribbon trails
+            for _, item in ipairs(rig.ChineseCloudEmitters or {}) do
+                item.att.WorldCFrame = item.bone.TransformedWorldCFrame
+            end
+            for _, item in ipairs(rig.ChineseTrails or {}) do
+                local bCF = item.bone.TransformedWorldCFrame
+                local off = Vector3.new(0, item.halfW * rig.Scale, 0)
+                item.att0.WorldPosition = bCF.Position + off
+                item.att1.WorldPosition = bCF.Position - off
+            end
+            if rig.EyeLight then
+                rig.EyeLight.Brightness = 2.2 + 4.8 * roarA
+            end
+        else
+            -- ================= ELDER DRAGON 49-BONE WINGED ANIMATION =================
+            local s0 = math.sin(ph)
+            local s1 = math.sin(ph - 0.55)
+            local s2 = math.sin(ph - 0.95)
+
+            for _, sfx in ipairs({ "L", "R" }) do
+                local aU = rig.BoneAxes["WingUpperArm_" .. sfx]
+                local side = aU and aU.sideSign or ((sfx == "L") and 1 or -1)
+                local flapAmp = rig.Transitioning and 1.15 or 1.0
+                setRigBone(rig, "WingShoulder_" .. sfx, 0, 0, -side * (5.0 * s0 * flapAmp))
+                setRigBone(rig, "WingUpperArm_" .. sfx, 0, 0, -side * (23.0 * s0 * flapAmp))
+                setRigBone(rig, "WingForearm_" .. sfx,  0, 0, -side * (16.0 * s1 * flapAmp))
+                for _, fn in ipairs({ "WingFinger1A", "WingFinger1B", "WingFinger2", "WingFinger3", "WingFinger4" }) do
+                    setRigBone(rig, fn .. "_" .. sfx, 0, 0, -side * (5.5 * s2 * flapAmp))
+                end
+                if isHover then
+                    setRigBone(rig, "FrontUpperLeg_" .. sfx, -18.0 + 4.0 * s0, 0, 0)
+                    setRigBone(rig, "FrontLowerLeg_" .. sfx,  26.0, 0, 0)
+                    setRigBone(rig, "BackThigh_" .. sfx,      14.0 - 4.0 * s0, 0, 0)
+                    setRigBone(rig, "BackShin_" .. sfx,       22.0, 0, 0)
+                else
+                    setRigBone(rig, "FrontUpperLeg_" .. sfx, 42.0, 0, 0)
+                    setRigBone(rig, "FrontLowerLeg_" .. sfx, 28.0, 0, 0)
+                    setRigBone(rig, "BackThigh_" .. sfx,     38.0, 0, 0)
+                    setRigBone(rig, "BackShin_" .. sfx,      24.0, 0, 0)
+                    setRigBone(rig, "BackAnkle_" .. sfx,     18.0, 0, 0)
+                end
+            end
+
+            setRigBone(rig, "Spine_02", -3.0 * s0, 0, 0)
+            setRigBone(rig, "Chest",    -4.5 * s0 + (isHover and 8.0 or 0), 0, 0)
+            setRigBone(rig, "Neck_01",   3.0 * s1, 0, 0)
+            setRigBone(rig, "Neck_02",   2.0 * s1, 0, 0)
+            setRigBone(rig, "Head",     -4.5 * s2 + 12.0 * rig.RoarAlpha, 0, 0)
+            setRigBone(rig, "Jaw",     -(10.0 + 28.0 * rig.RoarAlpha), 0, 0)
+
+            for ti = 1, 7 do
+                local tw = math.sin(ph - ti * 0.48)
+                local sw = math.sin(t * 2.1 + phaseOff * math.pi - ti * 0.40)
+                setRigBone(rig, string.format("Tail_0%d", ti), -5.5 * tw, 5.5 * sw, 0)
+            end
         end
 
         for _, item in ipairs(rig.PawEmitters or {}) do
@@ -10245,16 +10991,30 @@ function Hub:ApplyElderDragon(enable)
                 local headUpW = hCF:VectorToWorldSpace(rig.HeadUpLocal).Unit
                 local mouthPos
                 local breathDir = headFwdW
-                if rig.JawBone then
-                    local jCF = rig.JawBone.TransformedWorldCFrame
-                    local jawFwdW = jCF:VectorToWorldSpace(rig.JawFwdLocal).Unit
-                    local upperPt = hCF.Position + headFwdW * (1.18 * rig.Scale) - headUpW * (0.04 * rig.Scale)
-                    local lowerPt = jCF.Position + jawFwdW * (0.92 * rig.Scale)
-                    mouthPos = upperPt:Lerp(lowerPt, 0.46)
-                    local mix = headFwdW * 0.78 + jawFwdW * 0.22
-                    breathDir = (mix.Magnitude > 0.05) and mix.Unit or headFwdW
+                if rig.IsChinese then
+                    if rig.JawBone then
+                        local jCF = rig.JawBone.TransformedWorldCFrame
+                        local jawFwdW = jCF:VectorToWorldSpace(rig.JawFwdLocal).Unit
+                        local upperPt = hCF.Position + headFwdW * (0.95 * rig.Scale) - headUpW * (0.28 * rig.Scale)
+                        local lowerPt = jCF.Position + jawFwdW * (0.52 * rig.Scale) + headUpW * (0.06 * rig.Scale)
+                        mouthPos = upperPt:Lerp(lowerPt, 0.50)
+                        local mix = headFwdW * 0.68 + jawFwdW * 0.32
+                        breathDir = (mix.Magnitude > 0.05) and mix.Unit or headFwdW
+                    else
+                        mouthPos = hCF.Position + headFwdW * (0.95 * rig.Scale) - headUpW * (0.34 * rig.Scale)
+                    end
                 else
-                    mouthPos = hCF.Position + headFwdW * (1.18 * rig.Scale) - headUpW * (0.14 * rig.Scale)
+                    if rig.JawBone then
+                        local jCF = rig.JawBone.TransformedWorldCFrame
+                        local jawFwdW = jCF:VectorToWorldSpace(rig.JawFwdLocal).Unit
+                        local upperPt = hCF.Position + headFwdW * (1.18 * rig.Scale) - headUpW * (0.04 * rig.Scale)
+                        local lowerPt = jCF.Position + jawFwdW * (0.92 * rig.Scale)
+                        mouthPos = upperPt:Lerp(lowerPt, 0.46)
+                        local mix = headFwdW * 0.78 + jawFwdW * 0.22
+                        breathDir = (mix.Magnitude > 0.05) and mix.Unit or headFwdW
+                    else
+                        mouthPos = hCF.Position + headFwdW * (1.18 * rig.Scale) - headUpW * (0.14 * rig.Scale)
+                    end
                 end
                 rig.MawAtt.WorldCFrame = CFrame.lookAt(mouthPos, mouthPos + breathDir, Vector3.yAxis)
             end
@@ -10262,15 +11022,16 @@ function Hub:ApplyElderDragon(enable)
         local breathOn = (rig.RoarAlpha > 0.30)
         if rig.BreathCoreEmitter then rig.BreathCoreEmitter.Enabled = breathOn end
         if rig.BreathSmokeEmitter then rig.BreathSmokeEmitter.Enabled = breathOn end
+        if rig.RoarBurstEmitter then rig.RoarBurstEmitter.Enabled = breathOn end
         if rig.MawLight then
-            rig.MawLight.Brightness = 1.2 + 4.2 * rig.RoarAlpha
+            rig.MawLight.Brightness = 1.2 + (rig.IsChinese and 5.2 or 4.2) * rig.RoarAlpha
         end
     end
 
     st.RenderConn = self.Services.RunService.RenderStepped:Connect(function(dt)
         dt = math.clamp(dt or 0.016, 0.001, 0.08)
         if not st.Rigs[1] or not st.Rigs[1].Model or not st.Rigs[1].Model.Parent then
-            self:CleanupElderDragon()
+            self:CleanupElderDragon(false)
             return
         end
         local lp = self.Services.Players.LocalPlayer
@@ -10295,18 +11056,26 @@ function Hub:ApplyElderDragon(enable)
         end
 
         local _, mapFloorY = self:GetDragonArenaInfo(root.Position)
-        local loopSec = ((mode == "Arena Circle" or mode == "Custom Path") and 17.0 or 9.5) / speedMul
+        local loopSec = ((mode == "Arena Circle" or mode == "Custom Path") and 17.0 or (mode == "Coil Spiral" and 11.0 or 9.5)) / speedMul
         if mode ~= "Hover Behind" and not st.Rigs[1].Transitioning then
             st.PathPhase = (st.PathPhase + dt / loopSec) % 1
         end
 
+        local ballPos = findActiveBallPos()
         for idx, rig in ipairs(st.Rigs) do
             local phaseOff = (idx == 2) and 0.5 or 0.0
-            stepRig(rig, dt, t, speedMul, radius, height, arenaHeight, mode, root, phaseOff, mapFloorY)
+            stepRig(rig, dt, t, speedMul, radius, height, arenaHeight, mode, root, phaseOff, mapFloorY, ballPos)
         end
     end)
 
-    self:ShowNotification("ELDER DRAGON", ((#rigs >= 2) and "Twin Dragons (Ice + Fire)" or (primaryElem .. " Dragon")) .. " summoned!", Color3.fromRGB(95, 215, 255), 2.2)
+    if (self.Config.Values.DragonElement or "Ice") ~= selectedElem then
+        self:UpdateElderDragonTheme()
+        return
+    end
+
+    local notifyCol = (primaryRig.Element == "ChineseVoid" or primaryRig.Element == "ChineseVoidTwin") and Color3.fromRGB(195, 110, 255)
+        or (primaryRig.IsChinese and Color3.fromRGB(255, 205, 85) or Color3.fromRGB(95, 215, 255))
+    self:ShowNotification("ELDER DRAGON", summonLabel .. " summoned!", notifyCol, 2.2)
 end
 
 
@@ -16477,7 +17246,9 @@ function Hub:StartBladeEngine()
             pcall(function()
                 if S.Watermark and S.Watermark.Visible then self:UpdateWatermarkValues() end
                 self:UpdateTopLeftHUD()
-                self:UpdateAutoTune(ping, S.BallSpeed)
+                if not targetIsMe then
+                    self:UpdateAutoTune(ping, S.BallSpeed)
+                end
             end)
         end
     end
