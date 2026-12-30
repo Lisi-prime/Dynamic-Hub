@@ -6557,8 +6557,11 @@ function Hub:UpdateAutoTune(pingSec, speed, turnRate, closingSpeed, align)
     local isCurved = (turnRate ~= nil and turnRate > 2.3 and spd > 35 and spd < 240)
     local method = self.Config.Values.ParryMethod
     local baseAcc = (method == "Remote v2" and 50) or (method == "Keypress" and 56) or 52
+    local highPingAcc = math.clamp((pingMs - 105) * 0.055, 0, 10)
+    local highPingRng = math.clamp((pingMs - 110) / 140, 0, 1.5)
 
     local targetAcc = baseAcc
+        + highPingAcc
         + math.clamp(instability * 0.16, 0, 8)
         + math.clamp((spd - 170) * 0.028, 0, 10)
         + math.clamp((closeSpd - 180) * 0.012, 0, 4)
@@ -6569,6 +6572,7 @@ function Hub:UpdateAutoTune(pingSec, speed, turnRate, closingSpeed, align)
     end
 
     local targetRange = math.clamp(instability * 0.035 + math.max(0, 50 - fps) * 0.04, 0, 2.5)
+        + highPingRng
         + math.clamp((spd - 120) / 260, 0, 2.0)
     if jitter > 35 then targetRange = targetRange + 0.5 end
     if closeSpd > 240 then targetRange = targetRange + math.clamp((closeSpd - 240) / 300, 0, 1.0) end
@@ -6584,8 +6588,8 @@ function Hub:UpdateAutoTune(pingSec, speed, turnRate, closingSpeed, align)
     S.TuneAccSmooth = prevAcc * (1 - alphaAcc) + targetAcc * alphaAcc
     S.TuneRangeSmooth = prevRng * (1 - alphaRng) + targetRange * alphaRng
 
-    local acc = math.clamp(math.floor(S.TuneAccSmooth + 0.5), 45, 76)
-    local rng = math.clamp(math.floor(S.TuneRangeSmooth + 0.5), 0, 5)
+    local acc = math.clamp(math.floor(S.TuneAccSmooth + 0.5), 45, 82)
+    local rng = math.clamp(math.floor(S.TuneRangeSmooth + 0.5), 0, 6)
     local changed = (acc ~= self.Config.Values.ParryAccuracy) or (rng ~= (self.Config.Values.ParryRange or 0))
     if changed then
         self.Config.Values.ParryAccuracy = acc
@@ -7317,7 +7321,7 @@ function Hub:UpdateVisuals(root, ball, targetIsMe, speed, ping)
     if T.ParryVisualizer and root then
         local window, parryDist = self.Engine.ParryParams(
             speed or 0, ping or 0.08, S.FrameSmooth or (1 / 60),
-            self.Config.Values.ParryAccuracy, self:UsingKeypress(), self.Config.Values.ParryRange)
+            self.Config.Values.ParryAccuracy, self:UsingKeypress(), self.Config.Values.ParryRange, S.PingJitterSec)
         local titanActive
         window, parryDist, titanActive = self:ApplyTitanTiming(root.Parent, speed or 0, window, parryDist)
         local radius = math.clamp(math.max(parryDist, (speed or 0) * window), 10, 140)
@@ -13678,16 +13682,22 @@ local function argCount(fn)
     return ok and tonumber(n) or -1
 end
 
--- Pure timing math. speed in studs/s, ping and frameTime in seconds, accuracy 1..100, parryRange 0..10 studs.
+-- Pure timing math. speed in studs/s, ping/frameTime/pingJitter in seconds, accuracy 1..100, parryRange 0..10 studs.
 -- Returns parry window (seconds), emergency distance, clash range, minimum spam speed, curve threshold.
-function Engine.ParryParams(speed, ping, frameTime, accuracy, keypress, parryRange)
+function Engine.ParryParams(speed, ping, frameTime, accuracy, keypress, parryRange, pingJitter)
     local acc = math.clamp(tonumber(accuracy) or 50, 1, 100)
     local accNorm = (acc - 1) / 99
     local rangeBonus = math.clamp(tonumber(parryRange) or 0, 0, 10)
-    local oneWay = math.clamp((ping or 0.08) * 0.55, 0.02, 0.24)
-    local frameLead = math.min((frameTime or (1 / 60)) * 1.25, 0.045)
+    local pingClamped = math.clamp(tonumber(ping) or 0.08, 0.02, 0.65)
+    local jitterLead = math.clamp((tonumber(pingJitter) or 0) * 0.60, 0, 0.085)
+    -- Keep low-ping (<75ms) identical while adding realistic replication+RTT lead for higher ping
+    local highPingExtra = math.max(0, pingClamped - 0.075) * 0.34
+    local oneWay = math.clamp(pingClamped * 0.55 + highPingExtra + jitterLead, 0.02, 0.42)
+    -- Anchor frameLead to server 60-75Hz step floor so 200+ FPS doesn't shrink server-tick margin
+    local effFrame = math.max(frameTime or (1 / 60), 1 / 75)
+    local frameLead = math.min(effFrame * 1.25, 0.065)
 
-    -- Add one-way latency ONCE outside accScale so higher ping never explodes into early swings!
+    -- Add latency lead ONCE outside accScale so higher ping never explodes into early swings!
     local accScale = 0.82 + accNorm * 0.42
     local reactWin = (0.185 + math.clamp((speed - 100) / 1800, 0, 0.095)) * accScale
     local maxSafeWin = 0.38 + oneWay + frameLead
@@ -13697,14 +13707,14 @@ function Engine.ParryParams(speed, ping, frameTime, accuracy, keypress, parryRan
     end
 
     local baseDist = 11.5 + accNorm * 8.5 + rangeBonus
-    local velLead = speed * (oneWay * 1.15 + frameLead * 1.15) + math.clamp((speed - 100) * 0.045, 0, 65)
+    local velLead = speed * (oneWay * 1.18 + frameLead * 1.15) + math.clamp((speed - 100) * 0.045, 0, 65)
     local rawEmergency = baseDist + velLead * (0.85 + 0.22 * accNorm)
     if keypress then
         rawEmergency = rawEmergency + speed * (frameLead + 0.010)
     end
-    local maxSafeDist = 12.0 + rangeBonus + math.max(speed, 22) * (0.36 + oneWay * 1.18)
+    local maxSafeDist = 12.0 + rangeBonus + math.max(speed, 22) * (0.36 + oneWay * 1.22)
     local emergency = math.min(rawEmergency, maxSafeDist)
-    local clashRange = math.clamp(24 + speed * 0.045 + oneWay * 45, 22, 52)
+    local clashRange = math.clamp(24 + speed * 0.045 + oneWay * 45, 22, 56)
     local minSpamSpeed = math.clamp(75 - oneWay * 100, 45, 95)
     local curveThresh = speed > 180 and 0.14 or 0.22
     return window, emergency, clashRange, minSpamSpeed, curveThresh
@@ -14520,6 +14530,8 @@ end
 
 -- ---------- World reads ----------
 function Hub:GetPingSeconds()
+    local S = self.State
+    local now = os.clock()
     local rttSec = nil
     local okNet, netPing = pcall(function()
         local lp = self.Services.Players.LocalPlayer
@@ -14538,9 +14550,25 @@ function Hub:GetPingSeconds()
     end
     if rttSec then
         local sec = math.clamp(rttSec, 0.02, 0.8)
-        self.State.PingSmooth = (self.State.PingSmooth or sec) * 0.7 + sec * 0.3
+        local dtCall = math.clamp(now - (S.PingLastCallAt or (now - 0.016)), 0.0005, 0.25)
+        S.PingLastCallAt = now
+        -- FPS-independent fast-attack / gentle-decay ping envelope so high-FPS clients hold spike compensation
+        local prevSmooth = S.PingSmooth or sec
+        local rate = (sec > prevSmooth) and 14.0 or 2.8
+        local alpha = 1 - math.exp(-dtCall * rate)
+        S.PingSmooth = prevSmooth * (1 - alpha) + sec * alpha
+        -- Track real ping jitter at ~12Hz regardless of render FPS
+        if (now - (S.PingJitterSampleAt or 0)) >= 0.08 then
+            local prevSample = S.PingJitterPrev or sec
+            S.PingJitterPrev = sec
+            S.PingJitterSampleAt = now
+            local diff = math.abs(sec - prevSample)
+            local prevJit = S.PingJitterSec or 0
+            local jAlpha = (diff > prevJit) and 0.40 or 0.14
+            S.PingJitterSec = math.clamp(prevJit * (1 - jAlpha) + diff * jAlpha, 0, 0.18)
+        end
     end
-    return self.State.PingSmooth or 0.08
+    return S.PingSmooth or 0.08
 end
 
 -- Returns root, inMatch. nil root when dead, ragdolled, stunned or frozen.
@@ -14718,7 +14746,7 @@ function Hub:GetBallPosition(ball, ballVel)
     return getBallPos(ball) or Vector3.zero
 end
 
-function Hub:IsCurvedAway(ball, ballPos, ballVel, rootPos, curveThresh, emergencyDist, ping, frameTime, awaySpeed)
+function Hub:IsCurvedAway(ball, ballPos, ballVel, rootPos, curveThresh, emergencyDist, ping, frameTime, awaySpeed, tti, window)
     local speed = ballVel.Magnitude
     if speed < 12 then return false end
     local toPlayer = rootPos - ballPos
@@ -14732,38 +14760,53 @@ function Hub:IsCurvedAway(ball, ballPos, ballVel, rootPos, curveThresh, emergenc
     local proj = toPlayer:Dot(dirNow)
     local perp = proj > 0 and (toPlayer - dirNow * proj).Magnitude or dist
     local comfortDist = math.max(emergencyDist or 18, 15)
+    local pingSafe = math.clamp(tonumber(ping) or 0.08, 0.02, 0.45)
+    local highPingOver = math.clamp(pingSafe - 0.08, 0, 0.24)
+    local perpSlack = math.clamp(highPingOver * 24, 0, 4.5)
+    local pointBlank = 14.5 + math.clamp(speed * highPingOver * 0.40, 0, 18)
 
-    -- Point-blank safety: always allow parry when right on top of the player and not flying behind
-    if dist <= 14.5 and dot > -0.15 then
+    -- Extrapolated position for high-ping server-lead distance checks
+    local predDist = dist
+    if dot > 0.10 and highPingOver > 0.005 then
+        local leadT = math.min((pingSafe * 0.50 + highPingOver * 0.20) * 0.65, 0.14)
+        predDist = (rootPos - (ballPos + ballVel * leadT)).Magnitude
+    end
+
+    -- Point-blank safety: always allow parry when right on top of the player (client or server-predicted)
+    if (dist <= pointBlank or predDist <= 14.5) and dot > -0.15 then
         return false
     end
     if dot < -0.08 then
         return true
     end
+    -- Imminent impact bypass: never hold back on a ball entering the inner impact window on high ping
+    if tti and window and tti <= (window * 0.58) and dot >= 0.26 and perp <= (14.5 + perpSlack) then
+        return false
+    end
 
     -- Steep upward launch above the player's head ("Up" curve takeoff): wait until peak or downward turn
     local climbingOverHead = heightDiff > 3.5 and ballVel.Y > 8 and dirNow.Y > 0.38 and dot < 0.55
-    if climbingOverHead and dist > math.min(comfortDist * 0.78, 17.5) then
+    if climbingOverHead and dist > math.min(comfortDist * 0.78, 17.5) and predDist > 16 then
         return true
     end
 
     -- Inside accuracy-scaled front parry zone: allow clean front parries unless curving wide around the hitbox
-    if dist <= comfortDist then
-        if dot >= 0.38 and perp <= 13.5 then
+    if dist <= comfortDist or predDist <= comfortDist then
+        if dot >= 0.38 and perp <= (13.5 + perpSlack) then
             return false
         end
-        if awaySpeed and awaySpeed > 3 and dot >= 0.30 and perp <= 14.5 then
+        if awaySpeed and awaySpeed > 3 and dot >= 0.30 and perp <= (14.5 + perpSlack) then
             return false
         end
-    elseif awaySpeed and awaySpeed > 3 and dist <= (comfortDist * 1.15) and dot >= 0.36 and perp <= 13.5 then
+    elseif awaySpeed and awaySpeed > 3 and dist <= (comfortDist * 1.15) and dot >= 0.36 and perp <= (13.5 + perpSlack) then
         return false
     end
 
     -- Outside front zone: hold on wide lateral curves or high overhead arcs that haven't turned toward us yet
-    if dot < 0.45 and perp > 14 then
+    if dot < 0.45 and perp > (14 + perpSlack) then
         return true
     end
-    if heightDiff > 9 and ballVel.Y > 4 and dot < 0.58 and perp > 10.5 then
+    if heightDiff > 9 and ballVel.Y > 4 and dot < 0.58 and perp > (10.5 + perpSlack * 0.5) then
         return true
     end
 
@@ -14774,23 +14817,32 @@ function Hub:IsCurvedAway(ball, ballPos, ballVel, rootPos, curveThresh, emergenc
     end
     local now = os.clock()
     local prevDir = self.State.BallPrevVelDir[ball]
-    if not prevDir or (now - (dirTicks[ball] or 0)) >= 0.012 then
+    local prevTick = dirTicks[ball]
+    local angRate = 0
+    if prevDir and prevTick then
+        local dirDt = now - prevTick
+        if dirDt >= 0.008 and dirDt < 0.25 then
+            angRate = math.acos(math.clamp(prevDir:Dot(dirNow), -1, 1)) / dirDt
+        end
+    end
+    if not prevDir or not prevTick or (now - prevTick) >= 0.012 then
         dirTicks[ball] = now
         self.State.BallPrevVelDir[ball] = dirNow
     end
 
     if speed >= 180 and dot >= 0.42 then
         local maxProj = speed * (speed >= 300 and 0.40 or 0.28)
-        local maxPerp = speed >= 300 and 13 or 11
+        local maxPerp = (speed >= 300 and 13 or 11) + perpSlack
         if proj > 0 and proj <= maxProj and perp <= maxPerp then
             return false
         end
     end
     -- Overhead descent: allow parry once diving down toward the player
-    if heightDiff > 5 and ballVel.Y <= -5 and dot >= 0.48 and perp <= 11.5 then
+    if heightDiff > 5 and ballVel.Y <= -5 and dot >= 0.48 and perp <= (11.5 + perpSlack * 0.5) then
         return false
     end
-    if prevDir and math.clamp(prevDir:Dot(dirNow), -1, 1) < 0.92 and dot < (curveThresh + 0.14) then
+    -- FPS-independent angular velocity check (only hold while outside close server-lead zone)
+    if angRate > 16.5 and dot < (curveThresh + 0.14) and predDist > 16 and dist > (comfortDist * 0.85) then
         return true
     end
     return dot < curveThresh
@@ -15996,17 +16048,46 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
     end
     local dtLastParry = now - (st.lastParry or 0)
     local dtGlobalParry = now - (S.LastParryTime or 0)
-    -- Genuine bounce-back requires a REAL non-empty enemy target after our last parry AND server round-trip margin (prevents flicker double-parry!)
-    local trueBounceBack = (st.lastNotMeReal == true)
+
+    -- High-ping coalesced return recovery: if target flipped Me->Enemy->Me inside one snapshot,
+    -- unlock once the ball physically moved away after our parry and reversed straight back toward us!
+    if (st.parried or (st.confirmedParryAt or 0) > 0) and not st.leftTargetAfterParry and not myDribble and not myTsunamiReturn then
+        if st.postParryMinDist == nil or distance < st.postParryMinDist then
+            st.postParryMinDist = distance
+        end
+        if (radVel < -10 and (align or 1) < -0.10) or (distance > (st.postParryMinDist + 9) and (align or 1) < 0.22) then
+            st.movedAwayAfterParry = true
+        end
+        local awayReturn = (st.movedAwayAfterParry == true)
+            and dtLastParry >= math.max(0.11, pingSafe * 0.45)
+            and radVel > 12 and (align or 0) >= 0.35
+        local staleConfirmReturn = (st.confirmedParryAt or 0) > 0
+            and (now - st.confirmedParryAt) >= math.max(0.42, pingSafe * 1.40)
+            and dtLastParry >= 0.30 and radVel > 18 and (align or 0) >= 0.50
+        if awayReturn or staleConfirmReturn then
+            st.parried = false
+            st.confirmedParryAt = 0
+            st.leftTargetAfterParry = true
+            st.movedAwayAfterParry = false
+            st.coalescedReturn = true
+            st.retargeted = true
+            st.retargetedAt = now
+            st.token = (st.token or 0) + 1
+        end
+    end
+
+    -- Genuine bounce-back requires a REAL non-empty enemy target after our last parry (or verified physical reversal on coalesced packets)
+    local trueBounceBack = ((st.lastNotMeReal == true)
         and (st.lastNotMeAt or 0) > (st.lastParry or 0)
         and (now - (st.retargetedAt or 0)) <= 0.40
-        and dtLastParry >= ((enemyTsunamiSurge and speed >= 350) and 0.05 or math.max(0.085, pingSafe * 0.42))
+        and dtLastParry >= ((enemyTsunamiSurge and speed >= 350) and 0.05 or math.max(0.085, pingSafe * 0.42)))
+        or (st.coalescedReturn == true and dtLastParry >= 0.10)
     local ultraFast = speed >= 280 and ((align or 0) >= 0.52 or (distance <= 16 and radVel > 20))
-    -- Anti-double-parry lock scaled to ping so slow connections never swing twice while waiting for server replication!
+    -- Anti-double-parry lock scaled safely to ping (capped so high ping never stalls normal rallies!)
     local minBallCd = myTsunamiReturn and (speed >= 350 and 0.035 or 0.065)
         or ((postSof or isDribbleRebound) and 0.085)
         or (trueBounceBack and ((enemyTsunamiSurge and speed >= 350) and 0.05 or 0.085))
-        or math.max(0.36, 0.22 + pingSafe * 1.00)
+        or math.clamp(0.24 + pingSafe * 0.75, 0.30, 0.44)
     local minGlobalCd = myTsunamiReturn and 0.035
         or ((postSof or trueBounceBack or isDribbleRebound) and 0.055)
         or 0.11
@@ -16015,6 +16096,7 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
         and (not myTsunamiReturn)
         and (not isDribbleRebound)
     local serverParryingNow = (char ~= nil and char:GetAttribute("Parrying") == true)
+        and (dtLastParry < 0.24 or radVel <= 18 or (align or 0) < 0.45)
         and (not postSof) and (not trueBounceBack) and (not myTsunamiReturn) and (not isDribbleRebound)
     local canAttempt = (not st.parried) and (not st.parrying) and (not confirmedLock) and (not serverParryingNow)
         and (dtLastParry >= minBallCd) and (dtGlobalParry >= minGlobalCd)
@@ -16038,7 +16120,7 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
         canAttempt = false
     end
     local curvedAway = (not fastCounter) and (not trueBounceBack) and (not ultraFast) and (not myDribble) and (not myTsunamiReturn) and not (titanActive and distance <= (titanRad + 2))
-        and self:IsCurvedAway(ball, ballPos, ballVel, root.Position, curveThresh, emergency, ping, S.FrameSmooth, awaySpeed)
+        and self:IsCurvedAway(ball, ballPos, ballVel, root.Position, curveThresh, emergency, ping, S.FrameSmooth, awaySpeed, tti, window)
     if not st.parried and not confirmedLock and not curvedAway and self:TryAutoAbility(now, root, ball, isLobbyBall, ballPos, ballVel, ping, window, emergency, tti, distance) then
         return "ABILITY"
     end
@@ -16063,6 +16145,9 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
             st.parried = true
             st.confirmedParryAt = 0
             st.leftTargetAfterParry = false
+            st.movedAwayAfterParry = false
+            st.coalescedReturn = false
+            st.postParryMinDist = distance
             st.retargeted = false
             st.lastNotMeReal = false
             st.dribbleAway = false
@@ -16741,10 +16826,7 @@ function Hub:StartBladeEngine()
             S.ParryRefreshedAt = now
             S.ClashHits = S.ClashHits + 1
             S.LastClashTick = now
-            if not T.ManualSpam and (now - (S.LastSpamTime or 0)) > 0.15 then
-                S.LastParryTime = math.max(S.LastParryTime or 0, now)
-            end
-            -- Confirm our parry on the active ball so fallback timers never fire a second unnecessary hit
+            -- Confirm our parry on the active ball (never push S.LastParryTime forward by RTT and never re-lock an already-returned ball!)
             local rootConf, inMatchConf = self:GetLocalRoot()
             local ballConf = rootConf and self:GetActiveBall(inMatchConf, rootConf.Position, LocalPlayer.Name) or nil
             if ballConf then
@@ -16752,7 +16834,10 @@ function Hub:StartBladeEngine()
                 local newerTsRebound = (stConf.myTsunamiWallRebound == true)
                     or (stConf.myTsunamiReturn == true)
                     or ((stConf.myTsunamiReboundAt or 0) > (stConf.lastParry or 0))
-                if (not newerTsRebound) and (now - (stConf.lastParry or 0)) < 0.75 and not stConf.leftTargetAfterParry then
+                local alreadyReturned = (stConf.leftTargetAfterParry == true)
+                    or (stConf.movedAwayAfterParry == true)
+                    or (stConf.coalescedReturn == true)
+                if (not newerTsRebound) and (not alreadyReturned) and (now - (stConf.lastParry or 0)) < 0.75 then
                     stConf.confirmedParryAt = now
                     stConf.parried = true
                     stConf.tsunamiSlowUntilParry = false
@@ -17045,6 +17130,9 @@ function Hub:StartBladeEngine()
                 st.lastNotMeAt = nowTick
                 st.lastNotMeReal = true
                 st.leftTargetAfterParry = true
+                st.movedAwayAfterParry = false
+                st.coalescedReturn = false
+                st.postParryMinDist = nil
                 st.confirmedParryAt = 0
                 st.parried = false
                 st.retargeted = true
@@ -17064,6 +17152,9 @@ function Hub:StartBladeEngine()
                 st.lastNotMeAt = nowTick
                 st.lastNotMeReal = true
                 st.leftTargetAfterParry = true
+                st.movedAwayAfterParry = false
+                st.coalescedReturn = false
+                st.postParryMinDist = nil
                 st.confirmedParryAt = 0
                 st.parried = false
                 st.retargeted = true
@@ -17226,7 +17317,7 @@ function Hub:StartBladeEngine()
                         self:UpdateAutoTune(ping, speed, turnRate, cClose, cAlign)
                     end
                     local window, emergency, clashRange, minSpamSpeed, curveThresh = Engine.ParryParams(
-                        speed, ping, S.FrameSmooth, self.Config.Values.ParryAccuracy, self:UsingKeypress(), self.Config.Values.ParryRange)
+                        speed, ping, S.FrameSmooth, self.Config.Values.ParryAccuracy, self:UsingKeypress(), self.Config.Values.ParryRange, S.PingJitterSec)
                     emergencyDist, clashDist = emergency, clashRange
                     S.StatusText = self:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping,
                         window, emergency, clashRange, minSpamSpeed, curveThresh, ballAccel, turnRate)
