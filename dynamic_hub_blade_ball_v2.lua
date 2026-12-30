@@ -6639,18 +6639,34 @@ function Hub:EnsureAbilityMeta()
     return icons, data, dataAb, sharedAb
 end
 
+local ABILITY_NAME_ALIASES = {
+    ["Raging Deflect"] = "Raging Deflection",
+    ["Calming Deflect"] = "Calming Deflection",
+}
+
 function Hub:ResolveAbilityVisuals(plr, abName)
     local icons, data, dataAb, sharedAb = self:EnsureAbilityMeta()
+    local lookupName = ABILITY_NAME_ALIASES[abName] or abName
+    if type(data) == "table" and data[lookupName] == nil and type(lookupName) == "string" then
+        local low = lookupName:lower()
+        for k in pairs(data) do
+            if type(k) == "string" and k:lower():sub(1, #low) == low then
+                lookupName = k
+                break
+            end
+        end
+    end
+
     local level = 0
     local upg = plr and plr:FindFirstChild("Upgrades")
-    local uVal = upg and upg:FindFirstChild(abName)
+    local uVal = upg and (upg:FindFirstChild(lookupName) or upg:FindFirstChild(abName))
     if uVal then
         level = tonumber(uVal.Value) or 0
     end
 
     local iconId = nil
     local abColor = nil
-    local folderEntry = dataAb and dataAb:FindFirstChild(abName)
+    local folderEntry = dataAb and (dataAb:FindFirstChild(lookupName) or dataAb:FindFirstChild(abName))
     if folderEntry then
         if level > 0 then
             iconId = folderEntry:GetAttribute("Icon" .. tostring(level))
@@ -6664,7 +6680,7 @@ function Hub:ResolveAbilityVisuals(plr, abName)
         end
     end
     if type(iconId) ~= "string" or iconId == "" then
-        iconId = icons[abName]
+        iconId = icons[lookupName] or icons[abName]
     end
     if type(iconId) ~= "string" or iconId == "" then
         iconId = "rbxassetid://14520169908"
@@ -6673,23 +6689,23 @@ function Hub:ResolveAbilityVisuals(plr, abName)
     local baseCd = 0
     if plr and self.State.AbilityCooldownCache then
         local pCache = self.State.AbilityCooldownCache[plr]
-        if pCache and pCache[abName] ~= nil then
-            baseCd = pCache[abName]
+        if pCache and pCache[lookupName] ~= nil then
+            baseCd = pCache[lookupName]
         else
-            if sharedAb and type(sharedAb.getAbilityCooldown) == "function" then
-                local okCd, cdVal = pcall(sharedAb.getAbilityCooldown, plr, abName)
+            if type(data) == "table" and data[lookupName] ~= nil and sharedAb and type(sharedAb.getAbilityCooldown) == "function" then
+                local okCd, cdVal = pcall(sharedAb.getAbilityCooldown, plr, lookupName)
                 if okCd and type(cdVal) == "number" and cdVal > 0 then
                     baseCd = cdVal
                 end
             end
-            if baseCd <= 0 and type(data[abName]) == "table" then
-                baseCd = tonumber(data[abName].cooldown) or 0
+            if baseCd <= 0 and type(data) == "table" and type(data[lookupName]) == "table" then
+                baseCd = tonumber(data[lookupName].cooldown) or 0
             end
             self.State.AbilityCooldownCache[plr] = pCache or {}
-            self.State.AbilityCooldownCache[plr][abName] = baseCd
+            self.State.AbilityCooldownCache[plr][lookupName] = baseCd
         end
-    elseif type(data[abName]) == "table" then
-        baseCd = tonumber(data[abName].cooldown) or 0
+    elseif type(data) == "table" and type(data[lookupName]) == "table" then
+        baseCd = tonumber(data[lookupName].cooldown) or 0
     end
 
     return iconId, abColor or Color3.fromRGB(235, 240, 255), baseCd, level
@@ -15877,7 +15893,7 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
     local slowUntilAttr = ball:GetAttribute("TsunamiPassiveSlowUntil")
     local ballSlowRem = (type(slowUntilAttr) == "number") and math.max(0, slowUntilAttr - self.Services.Workspace:GetServerTimeNow()) or 0
     local slowByWave = (st.tsunamiSlowUntilParry == true) and (now - (st.tsunamiSlowAt or 0)) < 8.0
-    local ballSlowCrawl = ((ballSlowRem > (pingSafe + 0.12)) or slowByWave) and speed < 62 and distance > 14
+    local ballSlowCrawl = ((ballSlowRem > (pingSafe + 0.12) and speed < 68) or (slowByWave and speed < 110)) and distance > 14
     local tsunamiPush = root:FindFirstChild("TsunamiPush")
     local pushedAway = tsunamiPush ~= nil and (awaySpeed or 0) > 18
 
@@ -15966,21 +15982,21 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
         window = window * 1.15
         emergency = math.max(emergency * 1.12, 16)
     elseif enemyTsunamiSurge then
-        local tsEnemyLead = speed * (0.24 + oneWaySafe * 1.25)
-        if enemyTsunamiPushed or enemyTsunamiDisoriented then
-            window = window * (speed >= 400 and 1.40 or 1.30)
-            emergency = math.max(emergency * 1.30, tsEnemyLead, 24)
-        else
-            window = window * (speed >= 400 and 1.38 or 1.26)
-            emergency = math.max(emergency * 1.26, tsEnemyLead, 24)
-        end
+        -- Bounded server-centered window (~170-215ms before impact on server, dead-center of Blade Ball's ~300ms parry window)
+        local tsPingLead = math.clamp(pingSafe * 0.55 + math.max(0, pingSafe - 0.075) * 0.34 + (S.PingJitterSec or 0) * 0.60, 0.02, 0.42)
+        local tsFrameLead = math.min(math.max(S.FrameSmooth or (1 / 60), 1 / 75) * 1.25, 0.065)
+        local tsReact = (enemyTsunamiPushed or enemyTsunamiDisoriented) and 0.185 or 0.170
+        tsReact = math.clamp(tsReact + math.clamp((speed - 180) / 2200, 0, 0.045), 0.170, 0.220)
+        window = math.min(math.max(window, tsReact + tsPingLead + tsFrameLead), 0.225 + tsPingLead + tsFrameLead)
+        local tsEnemyLead = 12.5 + speed * (tsPingLead + tsFrameLead + 0.12)
+        emergency = math.min(math.max(emergency, tsEnemyLead, 18), 13.5 + speed * (tsPingLead + tsFrameLead + 0.175))
     elseif (T.TsunamiDetect or T.TsunamiCounter) and tsunamiSlowSnap then
-        window = window * 1.15
-        emergency = math.max(emergency * 1.12, 16)
+        window = window * 1.08
+        emergency = math.max(emergency * 1.08, 16)
     end
     if (T.TsunamiDetect or T.TsunamiCounter) and ballSlowCrawl then
         -- Ball is actively slowed by Tsunami Slow mode / passive slow: keep timing tight so we never whiff early while it crawls
-        window = math.min(window, 0.24 + pingSafe * 0.50)
+        window = math.min(window, 0.23 + pingSafe * 0.52)
         emergency = math.min(emergency, 13.5)
     end
 
@@ -16010,7 +16026,7 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
         and (st.myTsunamiWallRebound == true or st.myTsunamiAway == true)
         and (now - (st.myTsunamiReboundAt or S.MyTsunamiCastAt or 0)) <= 4.2
     if myReboundFresh then
-        -- Rebound Tsunami launches ball to wall at 200-2400+ spd (Target=nil), then returns it to caster at 110-1400+ spd
+        -- Rebound Tsunami launches ball to wall at 200-2400+ spd (Target=nil), then returns straight at 0.55x wallSpeed
         if radVel < -8 or (align or 1) < -0.10 then
             st.myTsunamiAway = true
             st.myTsunamiReturn = false
@@ -16020,11 +16036,16 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
         if st.myTsunamiAway and dtParry >= minTsUnlock and radVel > 24 and (align or 0) >= 0.32 then
             st.parried = false
             st.confirmedParryAt = 0
+            st.leftTargetAfterParry = true
             st.myTsunamiAway = false
             st.myTsunamiWallRebound = false
             st.myTsunamiReturn = true
             st.retargeted = true
             st.token = st.token + 1
+            -- Flush stale wall-turnaround velocity/accel cache so straight-line return TTI is clean
+            S.BallPrevVel[ball] = nil
+            if S.BallAccelCache then S.BallAccelCache[ball] = nil end
+            if S.BallTurnCache then S.BallTurnCache[ball] = nil end
         end
     elseif myTsunami and not myTsunamiSlowMode then
         if radVel < -8 or (align or 1) < -0.10 then
@@ -16035,9 +16056,16 @@ function Hub:StepParry(now, root, ball, isLobbyBall, ballPos, ballVel, ping, win
     end
     local myTsunamiReturn = T.TsunamiDetect and (not myTsunamiSlowMode) and (st.myTsunamiReturn == true)
     if myTsunamiReturn then
-        window = window * (speed >= 400 and 1.42 or 1.32)
-        local tsLeadDist = speed * (0.24 + oneWaySafe * 1.25)
-        emergency = math.max(emergency * 1.32, tsLeadDist, 26)
+        -- Straight-line Tsunami return: recompute TTI with zero turnaround accel and land packet dead-center inside server parry window (~170-215ms before impact)
+        local tsTti = Engine.TimeToImpact(ballPos, ballVel, root.Position, root.AssemblyLinearVelocity, Vector3.zero, 0, moveVec)
+        if Engine.isFinite(tsTti) and tsTti >= 0 then
+            tti = tsTti
+        end
+        local tsPingLead = math.clamp(pingSafe * 0.55 + math.max(0, pingSafe - 0.075) * 0.34 + (S.PingJitterSec or 0) * 0.60, 0.02, 0.42)
+        local tsFrameLead = math.min(math.max(S.FrameSmooth or (1 / 60), 1 / 75) * 1.25, 0.065)
+        local tsReact = math.clamp(0.165 + math.clamp((speed - 180) / 2200, 0, 0.045), 0.165, 0.210)
+        window = tsReact + tsPingLead + tsFrameLead
+        emergency = math.clamp(12.5 + speed * (tsPingLead + tsFrameLead + 0.12), 16, 13.5 + speed * (tsPingLead + tsFrameLead + 0.175))
     end
     local isDribbleRebound = (myDribble or enemyDribble) and st.dribbleRebound == true
     if isDribbleRebound then
@@ -16536,13 +16564,17 @@ function Hub:StartBladeEngine()
                 elseif ch:IsA("Sound") then
                     local nowSfx = os.clock()
                     if ch.Name == "sfx" or ch.SoundId == "rbxassetid://16180577144" then
-                        -- Cloned from WaterElement.GeyserEffect.sfx when a Rebound Tsunami wave hits the ball
+                        -- Cloned from WaterElement.GeyserEffect.sfx when a Tsunami wave hits the ball (rebound OR slow)
                         if (nowSfx - (S.MyTsunamiCastAt or 0)) <= 3.6 then
                             if T.TsunamiDetect then
                                 st.myTsunamiWallRebound = true
-                                st.myTsunamiAway = true
-                                st.myTsunamiReturn = false
                                 st.myTsunamiReboundAt = nowSfx
+                                st.myTsunamiReturn = false
+                                -- Only mark away immediately if server already cleared Target to nil (actual wall rebound, not wave slow)
+                                local rawTgtSfx = b:GetAttribute("target")
+                                if rawTgtSfx == nil or rawTgtSfx == "" then
+                                    st.myTsunamiAway = true
+                                end
                             end
                         elseif T.TsunamiCounter then
                             st.enemyTsunamiReboundAt = nowSfx
@@ -16661,7 +16693,11 @@ function Hub:StartBladeEngine()
         end))
         track(ch:GetAttributeChangedSignal("TsunamiCharges"):Connect(function()
             local cur = tonumber(ch:GetAttribute("TsunamiCharges"))
-            if cur ~= nil and prevCharges ~= nil and cur < prevCharges then
+            local aliveCh = ch.Parent ~= nil and ch:GetAttribute("Dead") ~= true
+            if cur ~= nil and (prevCharges == nil or cur < prevCharges) then
+                markMyTsunamiWave()
+            elseif cur == nil and prevCharges ~= nil and prevCharges > 0 and aliveCh then
+                -- Final Tsunami charge consumed (cleanup clears TsunamiCharges immediately to nil!)
                 markMyTsunamiWave()
             end
             prevCharges = cur
@@ -16695,7 +16731,11 @@ function Hub:StartBladeEngine()
         end))
         track(model:GetAttributeChangedSignal("TsunamiCharges"):Connect(function()
             local cur = tonumber(model:GetAttribute("TsunamiCharges"))
-            if cur ~= nil and prevCharges ~= nil and cur < prevCharges then onEnemyWave() end
+            if cur ~= nil and (prevCharges == nil or cur < prevCharges) then
+                onEnemyWave()
+            elseif cur == nil and prevCharges ~= nil and prevCharges > 0 and model.Parent ~= nil and model:GetAttribute("Dead") ~= true then
+                onEnemyWave()
+            end
             prevCharges = cur
         end))
         track(model:GetAttributeChangedSignal("TsunamiActive"):Connect(function()
